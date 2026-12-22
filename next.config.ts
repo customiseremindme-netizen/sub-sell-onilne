@@ -5,7 +5,8 @@ const config: NextConfig = {
   reactStrictMode: true,
   // Product images are at most 3 MB (see lib/storage.ts); digital files are uploaded through
   // /api/admin/files, which streams and is not subject to this limit.
-  experimental: { serverActions: { bodySizeLimit: "4mb" } },
+  // Hostinger's build servers block the local connection Turbopack normally uses for PostCSS, so it runs in threads.
+  experimental: { serverActions: { bodySizeLimit: "4mb" }, turbopackPluginRuntimeStrategy: "workerThreads" },
   async headers() {
     // The Content-Security-Policy is set per request in src/proxy.ts because it carries a nonce.
     return [
