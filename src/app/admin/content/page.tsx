@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { asc } from "drizzle-orm";
 import { saveFaq, savePage } from "@/actions/admin";
 import { ActionForm, Field, Submit } from "@/components/ActionForm";

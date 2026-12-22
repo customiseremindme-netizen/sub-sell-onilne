@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Lock, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { redirect } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
 import { applyCoupon, checkout } from "@/actions/shop";

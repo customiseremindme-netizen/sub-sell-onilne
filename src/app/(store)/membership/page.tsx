@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Buy } from "@/components/Buy";
 import { Grid } from "@/components/ProductCard";
 import { Empty, Notice } from "@/components/ui";

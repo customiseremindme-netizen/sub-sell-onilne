@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { Card } from "@/lib/catalog";
 import { ACCESS_LABEL, accessOf, arrives, percentOff, rupees, term } from "@/lib/format";
 import { Art } from "./Art";

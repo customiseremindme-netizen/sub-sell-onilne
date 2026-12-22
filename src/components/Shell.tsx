@@ -1,5 +1,5 @@
 import { House, LayoutGrid, LifeBuoy, MessageCircle, Receipt, Search, ShoppingBag, UserRound } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { ReactNode } from "react";
 import { getUser } from "@/lib/auth";
 import { readCart } from "@/lib/cart";

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { CSSProperties, ReactNode } from "react";
 
 export const Head = ({ title, children, intro }: { title: ReactNode; children?: ReactNode; intro?: ReactNode }) => (

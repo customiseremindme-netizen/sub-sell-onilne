@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { desc, eq } from "drizzle-orm";
 import { Chip, Empty } from "@/components/ui";
 import { db, tickets } from "@/db";

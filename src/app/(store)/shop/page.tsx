@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Search } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Grid } from "@/components/ProductCard";
 import { Empty } from "@/components/ui";
 import { getUser } from "@/lib/auth";

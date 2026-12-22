@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { and, desc, eq, exists, inArray, isNotNull, like, or } from "drizzle-orm";
 import { Head, likeOf, PAGE_SIZE, pageOf, Pager, str, Table, Tabs } from "@/components/admin";
 import { ItemChip, OrderChip } from "@/components/ui";

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { confirmEmail } from "@/actions/auth";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { AuthCard } from "@/components/AuthCard";

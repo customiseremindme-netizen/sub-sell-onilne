@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { BadgeCheck, Clock, Hand, PackageCheck, Plus, RefreshCwOff, ShieldCheck, TriangleAlert, Truck } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { Art } from "@/components/Art";

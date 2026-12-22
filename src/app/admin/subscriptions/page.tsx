@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { and, asc, desc, eq, gt, isNotNull, like, lte, or } from "drizzle-orm";
 import { changeGrant } from "@/actions/admin";
 import { ActionForm, Submit } from "@/components/ActionForm";

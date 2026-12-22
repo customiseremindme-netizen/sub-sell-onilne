@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { resendVerification } from "@/actions/auth";
 import { ActionForm, Submit } from "@/components/ActionForm";

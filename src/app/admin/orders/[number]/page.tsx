@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { eq, inArray } from "drizzle-orm";
 import { approvePayment, deliverItem, messageBuyer, refund, rejectOrder, replaceItemKey } from "@/actions/admin";

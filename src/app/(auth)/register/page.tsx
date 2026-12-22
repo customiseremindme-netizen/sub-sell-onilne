@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { redirect } from "next/navigation";
 import { register } from "@/actions/auth";
 import { ActionForm, Check, Field, Submit } from "@/components/ActionForm";

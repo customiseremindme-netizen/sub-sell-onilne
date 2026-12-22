@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Activity, BadgePercent, Boxes, ExternalLink, FileText, KeySquare, LayoutDashboard, LifeBuoy, LogOut, MessageSquareQuote, Receipt, RefreshCw, Settings, Users } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { ReactNode } from "react";
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { logout } from "@/actions/auth";

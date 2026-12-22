@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Plus } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { asc } from "drizzle-orm";
 import { db, faqs } from "@/db";
 import { Markdown } from "@/lib/markdown";

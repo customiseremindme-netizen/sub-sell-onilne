@@ -1,5 +1,5 @@
 import { ArrowRight, BadgeCheck, IndianRupee, LockKeyhole, Plus, RefreshCwOff } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { asc } from "drizzle-orm";
 import { Art, colours, Glyph } from "@/components/Art";
 import { Grid } from "@/components/ProductCard";

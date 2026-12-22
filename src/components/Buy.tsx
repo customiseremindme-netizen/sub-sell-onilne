@@ -1,6 +1,6 @@
 "use client";
 import { ShoppingBag } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useEffect, useRef, useState } from "react";
 import { addToCart } from "@/actions/shop";
 import { day, percentOff, rupees, term } from "@/lib/format";

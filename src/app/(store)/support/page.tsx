@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { createTicket } from "@/actions/support";
 import { ActionForm, Field, Submit } from "@/components/ActionForm";
 import { TicketTopic } from "@/components/TicketTopic";

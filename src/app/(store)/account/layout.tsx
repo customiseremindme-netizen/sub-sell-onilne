@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Gift, House, KeyRound, LifeBuoy, LogOut, Receipt, ShieldCheck, SquareLibrary, UserRound } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { ReactNode } from "react";
 import { logout } from "@/actions/auth";
 import { NavLink } from "@/components/NavLink";

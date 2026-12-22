@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Download } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import { submitReview } from "@/actions/account";
 import { ActionForm, Field, Submit } from "@/components/ActionForm";

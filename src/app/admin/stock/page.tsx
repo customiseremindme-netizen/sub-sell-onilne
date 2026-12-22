@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { addKeys, removeUnsoldKeys } from "@/actions/admin";
 import { ActionForm, Field, Submit } from "@/components/ActionForm";
