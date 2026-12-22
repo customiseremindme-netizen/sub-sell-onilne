@@ -69,7 +69,7 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM`, then use
 
 The app runs these jobs itself every 5 minutes: finding payments whose notice got lost, closing unpaid orders, delivering orders that waited for stock, renewal reminders, ending plans, low stock alerts and resending failed email.
 
-If your host puts the app to sleep, set `INTERNAL_CRON=false` and call this every 5 minutes from a scheduler:
+If your host puts the app to sleep, call this every 5 minutes from a scheduler. It is safe to leave the built-in timer on as well:
 
 ```bash
 curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-DOMAIN/api/cron

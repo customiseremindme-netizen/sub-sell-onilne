@@ -38,7 +38,8 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Q> 
         {cats.map((c) => <Link key={c.slug} href={href({ category: c.slug })} aria-current={f.category === c.slug ? "true" : undefined} className={`${pill} ${f.category === c.slug ? on : off}`}>{c.name} <span className="num opacity-70">{c.n}</span></Link>)}
       </nav>
       <div className="mt-6">
-        {items.length ? <Grid items={items} member={member} /> : <Empty title="Nothing matches that yet" href="/shop" cta="Show all products">Try a shorter word, or look through everything we sell.</Empty>}
+        {items.length ? <Grid items={items} member={member} /> : f.q || f.category ? <Empty title="Nothing matches that yet" href="/shop" cta="Show all products">Try a shorter word, or look through everything we sell.</Empty>
+          : <Empty title="Our first plans are coming soon" href="/support" cta="Ask us a question">We are checking each plan before we sell it. Come back soon.</Empty>}
       </div>
     </div>
   );
