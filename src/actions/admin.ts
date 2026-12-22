@@ -1,0 +1,449 @@
+"use server";
+import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { z } from "zod";
+import { categories, coupons, creditLedger, db, emails, faqs, grants, licenseKeys, orderItems, orders, pages, productFiles, products, reviews, ticketMessages, tickets, users, variants, type ProductType } from "@/db";
+import { audit, requireStaff, signOutEverywhere } from "@/lib/auth";
+import { blindIndex, encrypt } from "@/lib/crypto";
+import { done, fail, guard, parse, zCheck, zDateOpt, zEmail, zId, zIntOpt, zName, zOpt, zRupees, zRupeesOpt, type FormState } from "@/lib/form";
+import { addDays, day, INDIAN_STATES, rupees, slugify } from "@/lib/format";
+import { runJobs } from "@/lib/jobs";
+import { flushEmails, queueEmail } from "@/lib/mail";
+import { cancelOrder, creditBalance, deliverManual, markPaid, refundOrder, replaceKey, retryAwaitingStock } from "@/lib/orders";
+import { GSTIN_RE } from "@/lib/pricing";
+import { razorpayReady, SMTP } from "@/lib/env";
+import { refundRzp } from "@/lib/razorpay";
+import { saveSettings, SETTING_DEFAULTS, type Settings } from "@/lib/settings";
+import { deleteStored, saveImage } from "@/lib/storage";
+
+const duplicate = (e: unknown) => JSON.stringify([(e as { code?: string }).code, (e as { cause?: { code?: string } }).cause?.code]).includes("ER_DUP_ENTRY");
+
+// ---- Orders -------------------------------------------------------------------------------------
+
+/** These actions remove their own form from the page, so the page itself shows the result. */
+const told = (number: string, what: string) => redirect(`/admin/orders/${number}?done=${what}`);
+
+async function order(fd: FormData) {
+  const [o] = await db.select().from(orders).where(eq(orders.number, String(fd.get("number")))).limit(1);
+  return o;
+}
+
+export async function approvePayment(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const o = await order(fd);
+    if (!o || o.paidAt || !["pending", "review", "cancelled"].includes(o.status)) return fail("This order is not waiting for payment.");
+    const reference = String(fd.get("reference") || o.utr || "").trim().slice(0, 60);
+    if (!reference) return fail("Please check the highlighted fields.", { reference: "Enter the bank or UPI reference you matched." });
+    const [used] = await db.select({ n: orders.number }).from(orders).where(and(eq(orders.provider, "upi"), eq(orders.providerPaymentId, reference), ne(orders.id, o.id))).limit(1);
+    if (used) return fail(`That reference was already used for order ${used.n}.`);
+    await markPaid(o.id, { provider: "upi", paymentId: reference, amountPaise: o.totalPaise });
+    await audit(me, "order.approve", `${o.number}, ${rupees(o.totalPaise)}, reference ${reference}`);
+    after(() => flushEmails());
+    revalidatePath("/admin", "layout");
+    return told(o.number, "approved");
+  });
+}
+
+export async function rejectOrder(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const o = await order(fd);
+    if (!o || !(await cancelOrder(o.id))) return fail("Only unpaid orders can be cancelled.");
+    await db.update(orders).set({ utr: null }).where(eq(orders.id, o.id));
+    await audit(me, "order.cancel", o.number);
+    await queueEmail({ to: o.email, subject: `Order ${o.number} was cancelled`, heading: "We could not find your payment", lines: ["Your order was cancelled because we could not match a payment to it. If you did pay, reply with a screenshot and we will sort it out."], cta: { label: "Contact support", path: `/support?topic=payment&order=${o.number}` } });
+    after(() => flushEmails());
+    revalidatePath("/admin", "layout");
+    return told(o.number, "cancelled");
+  });
+}
+
+export async function deliverItem(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const f = parse(z.object({ itemId: zId, note: z.string().trim().min(3, "Add the details the customer needs.").max(5000) }), fd);
+    if (f.bad) return f.bad;
+    await deliverManual(f.data.itemId, f.data.note);
+    await audit(me, "item.deliver", `Item ${f.data.itemId}`);
+    after(() => flushEmails());
+    revalidatePath("/admin", "layout");
+    return done("Delivered. The customer has been emailed.");
+  });
+}
+
+export async function replaceItemKey(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const id = Number(fd.get("itemId"));
+    await replaceKey(id);
+    await audit(me, "item.replace", `Item ${id}`);
+    after(() => flushEmails());
+    revalidatePath("/admin", "layout");
+    return done("A new key was sent and the old one is marked as used up.");
+  });
+}
+
+export async function refund(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const f = parse(z.object({ number: z.string(), money: zRupeesOpt, credit: zRupeesOpt, revoke: zCheck.default(false) }), fd);
+    if (f.bad) return f.bad;
+    const o = await order(fd);
+    if (!o) return fail("Order not found.");
+    const money = f.data.money ?? 0;
+    if (money && o.provider === "razorpay" && !razorpayReady()) return fail("Razorpay is not connected, so this cannot be refunded from here.");
+    await refundOrder(o.id, { money, credit: f.data.credit ?? 0, revoke: f.data.revoke, send: async (x) => { if (money && x.provider === "razorpay") await refundRzp(x.providerPaymentId!, money, `${x.number}-${x.refundedPaise + money}`); } });
+    await audit(me, "order.refund", `${o.number}: ${rupees(money)} money, ${rupees(f.data.credit ?? 0)} credit${f.data.revoke ? ", access ended" : ""}`);
+    after(() => flushEmails());
+    revalidatePath("/admin", "layout");
+    return told(o.number, money && o.provider === "upi" ? "refunded-upi" : "refunded");
+  });
+}
+
+// ---- Products -----------------------------------------------------------------------------------
+
+const Product = z.object({
+  id: z.coerce.number().int().min(0).default(0), name: z.string().trim().min(2, "Enter a name.").max(120), slug: z.string().trim().max(120).optional(), tagline: z.string().trim().max(200), description: z.string().trim().max(20000),
+  type: z.enum(["file", "key", "manual", "membership"]), categoryId: zIntOpt(1, 1e9), accent: z.string().max(16), status: z.enum(["draft", "active", "archived"]), featured: zCheck.default(false), inMembership: zCheck.default(false), activationPrompt: zOpt(160),
+});
+
+export async function saveProduct(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const f = parse(Product, fd);
+    if (f.bad) return f.bad;
+    const { id, ...v } = f.data;
+    const values = { ...v, slug: slugify(v.slug || v.name) || `product-${Date.now()}`, activationPrompt: v.type === "manual" ? v.activationPrompt : null, inMembership: v.type === "file" && v.inMembership, updatedAt: new Date() };
+    const image = fd.get("image");
+    let name: string | undefined;
+    if (image instanceof File && image.size) { try { name = await saveImage(image); } catch (e) { return fail("Please check the highlighted fields.", { image: (e as Error).message }); } }
+    let pid = id;
+    try {
+      if (id) {
+        const [old] = await db.select().from(products).where(eq(products.id, id)).limit(1);
+        if (!old) return fail("Product not found.");
+        if (old.type !== v.type) {
+          const [s] = await db.select({ n: count() }).from(orderItems).where(eq(orderItems.productId, id));
+          if (s!.n) return fail("Please check the highlighted fields.", { type: "This product already has orders, so how it is delivered cannot change. Create a new product instead." });
+        }
+        if (v.status === "active" && !(await ready(id, v.type))) return fail(NOT_READY[v.type]);
+        await db.update(products).set({ ...values, ...(name || fd.get("removeImage") ? { image: name ?? null } : {}) }).where(eq(products.id, id));
+        if (old.image && (name || fd.get("removeImage"))) await deleteStored("images", old.image);
+      } else {
+        const [r] = await db.insert(products).values({ ...values, status: "draft", image: name });
+        pid = r.insertId;
+      }
+    } catch (e) {
+      if (name) await deleteStored("images", name);
+      if (duplicate(e)) return fail("Please check the highlighted fields.", { slug: "Another product uses this web address." });
+      throw e;
+    }
+    await audit(me, id ? "product.update" : "product.create", v.name);
+    revalidatePath("/", "layout");
+    if (!id) redirect(`/admin/products/${pid}?new=1`);
+    return done();
+  });
+}
+const NOT_READY: Record<ProductType, string> = { file: "Add at least one plan and one file before you publish.", key: "Add at least one plan before you publish.", manual: "Add at least one plan before you publish.", membership: "Add at least one plan before you publish." };
+async function ready(id: number, type: ProductType) {
+  const [v] = await db.select({ n: count() }).from(variants).where(and(eq(variants.productId, id), eq(variants.active, true)));
+  if (!v!.n) return false;
+  if (type !== "file") return true;
+  const [x] = await db.select({ n: count() }).from(productFiles).where(eq(productFiles.productId, id));
+  return x!.n > 0;
+}
+
+export async function saveVariant(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const f = parse(z.object({ id: z.coerce.number().int().min(0).default(0), productId: zId, name: z.string().trim().min(1, "Name this plan.").max(80), pricePaise: zRupees, comparePaise: zRupeesOpt, costPaise: zRupeesOpt, durationDays: zIntOpt(1, 3650), warrantyDays: zIntOpt(0, 3650), maxPerOrder: z.coerce.number().int().min(1).max(50).default(1), sort: z.coerce.number().int().min(0).max(999).default(0), active: zCheck.default(false) }), fd);
+    if (f.bad) return f.bad;
+    const { id, ...v } = f.data;
+    if (v.pricePaise > 0 && v.pricePaise < 100) return fail("Please check the highlighted fields.", { pricePaise: "Use 0 for free, or at least 1 rupee." });
+    if (v.comparePaise !== null && v.comparePaise <= v.pricePaise) return fail("Please check the highlighted fields.", { comparePaise: "The old price must be higher than the price." });
+    const values = { ...v, warrantyDays: v.warrantyDays ?? 0 };
+    if (id) await db.update(variants).set(values).where(and(eq(variants.id, id), eq(variants.productId, v.productId)));
+    else await db.insert(variants).values({ ...values, active: true });
+    await audit(me, id ? "plan.update" : "plan.create", `Product ${v.productId}: ${v.name}, ${rupees(v.pricePaise)}`);
+    revalidatePath("/", "layout");
+    return done(id ? "Saved." : "Plan added.");
+  });
+}
+
+export async function deleteFile(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const [f] = await db.select().from(productFiles).where(eq(productFiles.id, Number(fd.get("id")))).limit(1);
+    if (!f) return fail("File not found.");
+    await db.delete(productFiles).where(eq(productFiles.id, f.id));
+    await deleteStored("files", f.storedName);
+    await audit(me, "file.delete", f.name);
+    revalidatePath("/admin/products", "layout");
+    return done("File deleted.");
+  });
+}
+
+export async function addKeys(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const f = parse(z.object({ variantId: zId, keys: z.string().max(500_000) }), fd);
+    if (f.bad) return f.bad;
+    const [v] = await db.select({ id: variants.id, name: products.name, type: products.type }).from(variants).innerJoin(products, eq(products.id, variants.productId)).where(eq(variants.id, f.data.variantId)).limit(1);
+    if (v?.type !== "key") return fail("Choose a plan that sells keys.");
+    const list = [...new Set(f.data.keys.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
+    if (!list.length) return fail("Please check the highlighted fields.", { keys: "Paste at least one key, one on each line." });
+    if (list.length > 5000 || list.some((k) => k.length > 1000)) return fail("Add at most 5,000 keys at a time, each up to 1,000 characters.");
+    let added = 0;
+    for (let i = 0; i < list.length; i += 200) {
+      const [r] = await db.insert(licenseKeys).ignore().values(list.slice(i, i + 200).map((k) => ({ variantId: v.id, valueEnc: encrypt(k), valueHash: blindIndex(k) })));
+      added += r.affectedRows;
+    }
+    const sent = await retryAwaitingStock(v.id);
+    await audit(me, "stock.add", `${v.name}: ${added} keys`);
+    after(() => flushEmails());
+    revalidatePath("/", "layout");
+    return done(`${added} added${list.length - added ? `, ${list.length - added} skipped because they were already there` : ""}.${sent ? ` ${sent} waiting ${sent === 1 ? "order was" : "orders were"} delivered.` : ""}`);
+  });
+}
+
+export async function removeUnsoldKeys(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const id = Number(fd.get("variantId"));
+    const [r] = await db.delete(licenseKeys).where(and(eq(licenseKeys.variantId, id), eq(licenseKeys.status, "available")));
+    await audit(me, "stock.clear", `Plan ${id}: ${r.affectedRows} unsold keys removed`);
+    revalidatePath("/", "layout");
+    return done(`${r.affectedRows} unsold keys removed.`);
+  });
+}
+
+export async function saveCategory(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const id = Number(fd.get("id")) || 0;
+    if (fd.get("delete")) {
+      await db.update(products).set({ categoryId: null }).where(eq(products.categoryId, id));
+      await db.delete(categories).where(eq(categories.id, id));
+    } else {
+      const f = parse(z.object({ name: z.string().trim().min(2, "Enter a name.").max(80), description: zOpt(255), sort: z.coerce.number().int().min(0).max(999).default(0) }), fd);
+      if (f.bad) return f.bad;
+      try {
+        if (id) await db.update(categories).set(f.data).where(eq(categories.id, id));
+        else await db.insert(categories).values({ ...f.data, slug: slugify(f.data.name) });
+      } catch (e) { if (duplicate(e)) return fail("Please check the highlighted fields.", { name: "That category already exists." }); throw e; }
+    }
+    await audit(me, "category.save", String(fd.get("name") || id));
+    revalidatePath("/", "layout");
+    return done();
+  });
+}
+
+// ---- Customers and subscriptions ----------------------------------------------------------------
+
+export async function updateCustomer(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const [u] = await db.select().from(users).where(eq(users.id, Number(fd.get("id")))).limit(1);
+    if (!u || u.status === "deleted") return fail("Customer not found.");
+    const what = String(fd.get("do"));
+    if (u.id === me.id && what !== "credit") return fail("You cannot change your own access.");
+    if (what === "suspend" || what === "restore") {
+      await db.update(users).set({ status: what === "suspend" ? "suspended" : "active" }).where(eq(users.id, u.id));
+      if (what === "suspend") await signOutEverywhere(u.id);
+    } else if (what === "role") {
+      const role = z.enum(["customer", "staff", "admin"]).parse(fd.get("role"));
+      await db.update(users).set({ role }).where(eq(users.id, u.id));
+      await signOutEverywhere(u.id); // the next sign-in gets the shorter staff session
+    } else if (what === "reset2fa") {
+      await db.update(users).set({ totpEnabledAt: null, totpSecretEnc: null, recoveryCodes: null, totpLastStep: null }).where(eq(users.id, u.id));
+      await signOutEverywhere(u.id);
+      await queueEmail({ to: u.email, subject: "2-step sign-in was reset", heading: "2-step sign-in was reset", lines: ["Our team turned it off at your request. If you did not ask for this, contact us now."], cta: { label: "Contact support", path: "/support" } });
+    } else if (what === "email") {
+      const f = parse(z.object({ email: zEmail, name: zName }), fd);
+      if (f.bad) return f.bad;
+      try { await db.update(users).set({ email: f.data.email, name: f.data.name, ...(f.data.email !== u.email ? { emailVerifiedAt: null } : {}) }).where(eq(users.id, u.id)); } catch (e) { if (duplicate(e)) return fail("Please check the highlighted fields.", { email: "Another account uses this email." }); throw e; }
+      if (f.data.email !== u.email) {
+        await signOutEverywhere(u.id);
+        await queueEmail({ to: u.email, subject: "Your sign-in email was changed", heading: "Your sign-in email was changed", lines: ["Our team changed it at your request. If you did not ask for this, contact us now."], cta: { label: "Contact support", path: "/support" } });
+      }
+    } else if (what === "credit") {
+      const f = parse(z.object({ amount: z.string().trim().regex(/^-?\d{1,6}(\.\d{1,2})?$/, "Enter an amount like 100 or -50."), reason: z.string().trim().min(3, "Say why.").max(180) }), fd);
+      if (f.bad) return f.bad;
+      const amountPaise = Math.round(Number(f.data.amount) * 100);
+      if (!amountPaise) return fail("Please check the highlighted fields.", { amount: "Enter an amount other than zero." });
+      if (amountPaise < 0 && -amountPaise > (await creditBalance(u.id))) return fail("Please check the highlighted fields.", { amount: "That is more than their balance." });
+      await db.insert(creditLedger).values({ userId: u.id, amountPaise, reason: f.data.reason });
+    } else return fail("Unknown action.");
+    await audit(me, `customer.${what}`, `${u.email} ${what === "role" ? fd.get("role") : what === "credit" ? `${fd.get("amount")}: ${fd.get("reason")}` : ""}`.trim());
+    after(() => flushEmails());
+    revalidatePath("/admin/customers", "layout");
+    return done();
+  });
+}
+
+export async function changeGrant(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const [g] = await db.select().from(grants).where(eq(grants.id, Number(fd.get("id")))).limit(1);
+    if (!g) return fail("Not found.");
+    if (fd.get("end")) {
+      await db.update(grants).set({ status: "revoked" }).where(eq(grants.id, g.id));
+      await audit(me, "subscription.end", `Subscription ${g.id}`);
+    } else {
+      const days = z.coerce.number().int().min(1).max(3650).safeParse(fd.get("days"));
+      if (!days.success || !g.endsAt) return fail("Enter how many days to add.");
+      const endsAt = addDays(g.endsAt > new Date() ? g.endsAt : new Date(), days.data);
+      await db.update(grants).set({ endsAt, status: "active", reminded: 0 }).where(eq(grants.id, g.id));
+      await audit(me, "subscription.extend", `Subscription ${g.id} to ${day(endsAt)}`);
+    }
+    revalidatePath("/admin/subscriptions");
+    return done();
+  });
+}
+
+// ---- Coupons, reviews, tickets ------------------------------------------------------------------
+
+export async function saveCoupon(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const id = Number(fd.get("id")) || 0;
+    if (fd.get("toggle")) {
+      await db.update(coupons).set({ active: sql`NOT ${coupons.active}` }).where(eq(coupons.id, id));
+      await audit(me, "coupon.toggle", `Coupon ${id}`);
+      revalidatePath("/admin/coupons");
+      return done();
+    }
+    const f = parse(z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{3,32}$/, "Use 3 to 32 letters and numbers."), type: z.enum(["percent", "flat"]), value: zRupees, minPaise: zRupeesOpt, maxDiscountPaise: zRupeesOpt, usageLimit: zIntOpt(1, 1e6), perUser: z.coerce.number().int().min(1).max(1000).default(1), startsAt: zDateOpt, endsAt: zDateOpt }), fd);
+    if (f.bad) return f.bad;
+    const value = f.data.type === "percent" ? f.data.value / 100 : f.data.value;
+    if (f.data.type === "percent" && (value < 1 || value > 100 || !Number.isInteger(value))) return fail("Please check the highlighted fields.", { value: "Enter a whole percentage from 1 to 100." });
+    if (f.data.startsAt && f.data.endsAt && f.data.startsAt >= f.data.endsAt) return fail("Please check the highlighted fields.", { endsAt: "The end must be after the start." });
+    try { await db.insert(coupons).values({ ...f.data, value, minPaise: f.data.minPaise ?? 0 }); } catch (e) { if (duplicate(e)) return fail("Please check the highlighted fields.", { code: "That code already exists." }); throw e; }
+    await audit(me, "coupon.create", f.data.code);
+    revalidatePath("/admin/coupons");
+    return done("Code created.");
+  });
+}
+
+export async function moderateReview(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const status = z.enum(["published", "hidden"]).parse(fd.get("status"));
+    await db.update(reviews).set({ status }).where(eq(reviews.id, Number(fd.get("id"))));
+    await audit(me, `review.${status}`, `Review ${fd.get("id")}`);
+    revalidatePath("/", "layout");
+    return done();
+  });
+}
+
+export async function answerTicket(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const [t] = await db.select().from(tickets).where(eq(tickets.number, String(fd.get("number")))).limit(1);
+    if (!t) return fail("Ticket not found.");
+    const body = String(fd.get("body") || "").trim().slice(0, 5000);
+    const close = Boolean(fd.get("close"));
+    if (!body && !close) return fail("Please check the highlighted fields.", { body: "Write a reply." });
+    if (body) {
+      await db.insert(ticketMessages).values({ ticketId: t.id, userId: me.id, isStaff: true, body });
+      // Guests have no account to read the reply in, so it goes in the email itself.
+      await queueEmail({ to: t.email, subject: `Re: ${t.subject} (${t.number})`, heading: "We replied to your message", lines: t.userId ? ["Open the conversation to read our reply."] : body.split(/\n+/), cta: t.userId ? { label: "Read the reply", path: `/account/support/${t.number}` } : undefined });
+    }
+    await db.update(tickets).set({ status: close ? "closed" : "answered", updatedAt: new Date() }).where(eq(tickets.id, t.id));
+    await audit(me, close ? "ticket.close" : "ticket.reply", t.number);
+    after(() => flushEmails());
+    revalidatePath("/admin/tickets", "layout");
+    return done(close ? "Closed." : "Reply sent.");
+  });
+}
+
+// ---- Content and settings -----------------------------------------------------------------------
+
+export async function savePage(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const f = parse(z.object({ slug: z.string().max(60), title: z.string().trim().min(2, "Enter a title.").max(120), body: z.string().trim().min(20, "Write the page.").max(100_000) }), fd);
+    if (f.bad) return f.bad;
+    await db.update(pages).set({ title: f.data.title, body: f.data.body, updatedAt: new Date() }).where(eq(pages.slug, f.data.slug));
+    await audit(me, "page.update", f.data.slug);
+    revalidatePath("/legal", "layout");
+    return done("Published.");
+  });
+}
+
+export async function saveFaq(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const id = Number(fd.get("id")) || 0;
+    if (fd.get("delete")) await db.delete(faqs).where(eq(faqs.id, id));
+    else {
+      const f = parse(z.object({ question: z.string().trim().min(5, "Write the question.").max(200), answer: z.string().trim().min(5, "Write the answer.").max(5000), sort: z.coerce.number().int().min(0).max(999).default(0) }), fd);
+      if (f.bad) return f.bad;
+      if (id) await db.update(faqs).set(f.data).where(eq(faqs.id, id)); else await db.insert(faqs).values(f.data);
+    }
+    await audit(me, "faq.save", String(fd.get("question") || id).slice(0, 100));
+    revalidatePath("/", "layout");
+    return done();
+  });
+}
+
+const optEmail = z.union([z.literal(""), zEmail], "Enter a valid email address.");
+const text = (max: number) => z.string().trim().max(max);
+const RULES = {
+  storeName: text(60).min(2, "Enter a store name."), tagline: text(160), announcement: text(200), legalName: text(160), address: text(400), jurisdiction: text(120), supportEmail: optEmail, supportPhone: text(30), whatsapp: text(30), supportHours: text(120), grievanceOfficer: text(120), adminAlertEmail: optEmail,
+  gstin: text(15).toUpperCase().refine((s) => !s || GSTIN_RE.test(s), "Enter a valid 15-character GSTIN."), gstRate: z.coerce.number().int().min(0).max(40), sellerState: z.enum(["", ...INDIAN_STATES] as [string, ...string[]]), invoicePrefix: text(10).regex(/^[A-Za-z0-9-]{1,10}$/, "Use letters, numbers and dashes."),
+  razorpayEnabled: zCheck.default(false), upiEnabled: zCheck.default(false), upiId: text(80).refine((s) => !s || /^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(s), "Enter a UPI ID like name@bank."), upiName: text(80),
+  referralEnabled: zCheck.default(false), referralDiscountPercent: z.coerce.number().int().min(0).max(90), referralRewardPaise: zRupees, referralMinOrderPaise: zRupees,
+  lowStockThreshold: z.coerce.number().int().min(0).max(1000), refundWindowDays: z.coerce.number().int().min(1).max(60), refundProcessDays: z.coerce.number().int().min(1).max(30), requireAdmin2fa: zCheck.default(false),
+} satisfies Record<keyof Settings, z.ZodType>;
+
+export async function updateSettings(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    // Each section of the settings page lists the fields it contains, so unticked boxes are saved as off.
+    const keys = String(fd.get("$keys")).split(",").filter((k): k is keyof Settings => k in SETTING_DEFAULTS);
+    const shape = Object.fromEntries(keys.map((k) => [k, RULES[k]]));
+    const f = parse(z.object(shape), fd);
+    if (f.bad) return f.bad;
+    const patch = f.data as Partial<Settings>;
+    if (patch.upiEnabled && !patch.upiId) return fail("Please check the highlighted fields.", { upiId: "Add your UPI ID to turn this on." });
+    await saveSettings(patch);
+    await audit(me, "settings.update", keys.join(", "));
+    revalidatePath("/", "layout");
+    return done();
+  });
+}
+
+export async function sendTestEmail(_: FormState) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    if (!SMTP.host) return fail("Email is not connected. Add the SMTP settings to your server first.");
+    await queueEmail({ to: me.email, subject: "Test email", heading: "Email is working", lines: ["Your store can send email."] });
+    const r = await flushEmails();
+    revalidatePath("/admin/activity");
+    return r.failed ? fail("Some emails could not be sent. See the email log for the reason.") : done(`Sent to ${me.email}.`);
+  });
+}
+
+export async function retryEmail(_: FormState, fd: FormData) {
+  return guard(async () => {
+    await requireStaff("admin");
+    await db.update(emails).set({ status: "queued", attempts: 0, nextAttemptAt: new Date() }).where(and(eq(emails.id, Number(fd.get("id"))), inArray(emails.status, ["failed", "not_configured"])));
+    await flushEmails();
+    revalidatePath("/admin/activity");
+    return done("Tried again.");
+  });
+}
+
+export async function runJobsNow(_: FormState) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const r = await runJobs();
+    await audit(me, "jobs.run", r.summary);
+    revalidatePath("/admin", "layout");
+    return r.ok ? done(r.summary) : fail(r.summary);
+  });
+}

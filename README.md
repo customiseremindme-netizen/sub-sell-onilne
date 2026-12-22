@@ -1,0 +1,102 @@
+# SubSell
+
+An online shop for digital products and prepaid subscriptions in India: storefront, customer accounts, payments, automatic delivery and an admin area.
+
+"SubSell" is a placeholder. Change the name in **Admin > Settings**.
+
+## What it sells
+
+| Type | How the buyer gets it |
+| --- | --- |
+| Download | You upload files. Buyers download them from their account. |
+| Licence key or code | You paste a list of keys. Each buyer gets their own as soon as they pay. |
+| Activation | You set it up after payment, then add the details the buyer needs. |
+| Membership | Opens every download you mark as included, for as long as it runs. |
+
+Plans are prepaid. Nothing is charged automatically: customers are reminded 7 days and 1 day before the end, and a renewal starts when the current period ends.
+
+## Run it on your computer
+
+You need Node.js 22 or newer and MySQL 8 or MariaDB 10.6 or newer.
+
+```bash
+npm install
+cp .env.example .env          # then fill in the "Required" part
+npm run db:migrate            # creates the tables
+npm run db:seed -- --demo     # policies, answers and 12 fictional sample products
+npm run admin:create -- you@example.com "Your name"
+npm run dev                   # http://localhost:3000
+```
+
+`admin:create` prints a password. Sign in at `/login`, turn on 2-step sign-in when asked, then open `/admin`.
+
+On `localhost`, checkout offers a **Test payment**, so you can try the whole journey without moving money.
+
+## Put it online (Hostinger or any Node.js host)
+
+1. Create a MySQL database. On Hostinger, connect to `127.0.0.1`, not `localhost`.
+2. Add the variables from `.env.example` in the hosting panel. Set `APP_URL` to your `https://` address.
+3. Set `STORAGE_DIR` to a folder **outside** the app folder. Otherwise the next deploy deletes the files you sell.
+4. Build with `npm run build` and start with `npm start`.
+5. Once, against the live database, run `npm run db:migrate`, `npm run db:seed` (without `--demo`) and `npm run admin:create`.
+6. Open **Admin > Overview**. It lists whatever is still missing.
+
+### Payments
+
+- **Razorpay** (UPI, cards, net banking, wallets): set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`. In Razorpay, add the webhook `https://YOUR-DOMAIN/api/webhooks/razorpay` with the events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and `refund.failed`. Try it with Razorpay's test keys first.
+- **UPI QR**: turn it on in Settings with your UPI ID. Customers enter the payment reference and you approve each order by hand after checking your bank.
+
+### Email
+
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM`, then use **Admin > Activity > Emails > Send me a test email**. Without SMTP nothing is sent, password resets included.
+
+### Automation
+
+The app runs these jobs itself every 5 minutes: finding payments whose notice got lost, closing unpaid orders, delivering orders that waited for stock, renewal reminders, ending plans, low stock alerts and resending failed email.
+
+If your host puts the app to sleep, set `INTERNAL_CRON=false` and call this every 5 minutes from a scheduler:
+
+```bash
+curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://YOUR-DOMAIN/api/cron
+```
+
+### Backups
+
+Back up three things: the database, the `STORAGE_DIR` folder and `ENCRYPTION_KEY`. Without that key, stored licence keys and delivery details cannot be read again, by anyone.
+
+## Before you open
+
+- Fill in your legal name, address, support contact and Grievance Officer in Settings. They appear in the footer, invoices and policies.
+- Have a lawyer read the pages under **Admin > Pages and answers**. They are a careful starting point, not legal advice.
+- Sell only what you own or are authorised to resell. Selling shared logins to other companies' services usually breaks their terms, and payment providers close accounts over it.
+- Delete the sample products.
+
+## Security
+
+- Passwords are hashed with scrypt. Session, reset and recovery tokens are stored only as hashes.
+- 2-step sign-in is required for the admin area. Accounts lock for 15 minutes after 8 wrong passwords, and sign-in, reset, checkout and support forms are rate limited.
+- Licence keys, delivery notes and 2-step secrets are encrypted with AES-256-GCM.
+- Payment notices must carry a valid signature and the exact amount. Reporting the same payment twice delivers once.
+- Files are private and ownership is checked on every download. Uploaded pictures are re-encoded.
+- Strict Content Security Policy with nonces, HSTS, clickjacking protection and same-origin checks.
+- Staff see orders, stock, support and reviews. Only administrators see customers, money settings and exports. Every admin action is logged.
+
+## Tests
+
+```bash
+npm run typecheck
+npm test                      # needs an empty database whose name ends in _test
+```
+
+Set `TEST_DATABASE_URL` to use a database other than `mysql://subsell:devpass@127.0.0.1:3306/subsell_test`. Tests wipe that database, and refuse to run on one whose name does not end in `_test`.
+
+## Where things are
+
+| Folder | Contents |
+| --- | --- |
+| `src/app/(store)`, `src/app/(auth)`, `src/app/admin` | Pages |
+| `src/actions` | Form handling, each with its own permission check |
+| `src/lib/orders.ts` | Prices, payment, delivery and refunds |
+| `src/lib/jobs.ts` | Automation |
+| `src/db/schema.ts`, `drizzle/` | Tables and migrations (`npm run db:generate` after a change) |
+| `content/legal` | First versions of the policies. After seeding, edit them in the admin |
