@@ -43,7 +43,7 @@ npm run admin:create -- you@example.com "Your name"
 npm run dev                   # http://localhost:3000
 ```
 
-`admin:create` prints a password. Sign in at `/login`, turn on 2-step sign-in when asked, then open `/admin`.
+`admin:create` prints a one-time link where you choose your password. Then sign in, turn on 2-step sign-in when asked, and open `/admin`.
 
 On `localhost`, checkout offers a **Test payment**, so you can try the whole journey without moving money.
 

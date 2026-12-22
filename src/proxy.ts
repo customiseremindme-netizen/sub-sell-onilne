@@ -26,6 +26,8 @@ export function proxy(request: NextRequest) {
   headers.set("content-security-policy", csp);
   const res = NextResponse.next({ request: { headers } });
   res.headers.set("content-security-policy", csp);
+  // Hostinger's free preview addresses are for trying the shop out, so search engines are asked to stay away.
+  if (/\.hostingersite\.com$/.test(process.env.APP_URL || "")) res.headers.set("x-robots-tag", "noindex, nofollow");
   // Remember the first referral link a visitor used. Read at sign-up.
   const ref = request.nextUrl.searchParams.get("ref");
   if (ref && /^[A-Z0-9]{4,16}$/i.test(ref) && !request.cookies.has("ref")) {
