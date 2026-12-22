@@ -20,6 +20,12 @@ export function totals(input: { lines: { unitPaise: number; qty: number }[]; dis
   return { subtotal, discount, credit, tax, total: net - credit };
 }
 
+/** What is left of one plan sold on its own after an offer, before payment fees. Negative means the offer sells it at a loss. */
+export function afterOffer(v: { pricePaise: number; costPaise: number }, o: { percent: number; rewardPaise?: number; minPaise?: number }) {
+  const paid = v.pricePaise - Math.floor((v.pricePaise * o.percent) / 100);
+  return paid - v.costPaise - (o.rewardPaise && paid >= (o.minPaise ?? 0) ? o.rewardPaise : 0);
+}
+
 /** Intra-state sales split into CGST + SGST, everything else is IGST. */
 export function splitGst(tax: number, sellerState: string, buyerState: string | null) {
   if (buyerState && sellerState && buyerState !== sellerState) return { igst: tax, cgst: 0, sgst: 0 };

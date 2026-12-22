@@ -6,6 +6,7 @@ You must be 18 or older and able to enter a binding contract under the Indian Co
 
 ## 2. Your account
 
+- You can buy without choosing a password. We then keep your order in an account under the email you gave, and you can set a password at any time.
 - Give correct details and keep them up to date. We send order information to the email address on your account.
 - Keep your password private. You are responsible for what happens under your account. Turn on 2-step sign-in for extra protection.
 - Tell us at once if you think someone else has used your account.

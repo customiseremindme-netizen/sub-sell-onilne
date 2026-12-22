@@ -1,11 +1,12 @@
-{{store}} sells digital products and subscriptions to people and small businesses in India.
+{{store}} sells streaming, music, sports, AI and learning plans, codes and downloads to people in India. We are an independent shop: the brands behind these plans do not run or endorse this site.
 
 ## How we work
 
-- **Delivered automatically.** When your payment clears, your purchase is already in your account.
+- **On your own account.** Plans go on your number or email, or come as a link or code you use yourself. We do not sell shared logins and never ask for a password.
+- **Clear before you pay.** Every plan shows how it arrives, how long it takes, its warranty and its limits.
 - **No silent renewals.** We do not store cards, and plans simply end unless you choose to renew.
 - **People answer.** Our team is available {{support_hours}}.
-- **Your purchases stay private.** Keys are encrypted and shown only to you.
+- **Your purchases stay private.** Codes are encrypted and shown only to you.
 
 ## Company details
 

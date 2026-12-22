@@ -3,7 +3,7 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { and, eq, gt, ne } from "drizzle-orm";
-import { auditLogs, db, sessions, users, type Role } from "@/db";
+import { auditLogs, db, sessions, tokens, users, type Role } from "@/db";
 import { newToken, sha256 } from "./crypto";
 import { APP_URL, IS_HTTPS } from "./env";
 import { getSettings } from "./settings";
@@ -94,4 +94,12 @@ export async function audit(user: { id: number; email: string } | null, action: 
 /** CSRF guard for route handlers. Server Actions already get this check from Next.js. */
 export async function sameOrigin() {
   return (await headers()).get("origin") === new URL(APP_URL).origin;
+}
+
+/** One live link of each kind per person: a new one replaces the old. */
+export async function issueToken(userId: number, type: "verify" | "reset", minutes: number) {
+  await db.delete(tokens).where(and(eq(tokens.userId, userId), eq(tokens.type, type)));
+  const t = newToken();
+  await db.insert(tokens).values({ userId, type, tokenHash: sha256(t), expiresAt: new Date(Date.now() + minutes * 60_000) });
+  return t;
 }

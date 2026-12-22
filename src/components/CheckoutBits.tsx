@@ -1,13 +1,29 @@
 "use client";
 import { useRouter } from "next/navigation";
 import Script from "next/script";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { Field } from "./ActionForm";
 
 export function CreditToggle({ on, label }: { on: boolean; label: string }) {
   const router = useRouter();
   const [busy, go] = useTransition();
   return (
     <label className={`flex items-start gap-3 ${busy ? "opacity-60" : ""}`}><input type="checkbox" checked={on} disabled={busy} onChange={(e) => { const v = e.target.checked; go(() => router.replace(v ? "/checkout?credit=1" : "/checkout", { scroll: false })); }} className="mt-1 size-5 accent-[var(--brand)]" /><span>{label}</span></label>
+  );
+}
+
+/** The number a plan goes on. It can differ from the buyer's own, so copying it is one tap rather than automatic. */
+export function NumberField({ name, label, defaultValue }: { name: string; label: string; defaultValue?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const copy = () => {
+    const input = box.current?.querySelector("input"), mine = input?.form?.elements.namedItem("phone");
+    if (input && mine instanceof HTMLInputElement) { input.value = mine.value; input.focus(); }
+  };
+  return (
+    <div ref={box} className="grid gap-1.5">
+      <Field name={name} label={label} type="tel" inputMode="tel" defaultValue={defaultValue} maxLength={16} autoComplete="off" required />
+      <button type="button" onClick={copy} className="link justify-self-start">Use my mobile number from above</button>
+    </div>
   );
 }
 

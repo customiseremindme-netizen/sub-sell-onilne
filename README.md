@@ -10,10 +10,25 @@ An online shop for digital products and prepaid subscriptions in India: storefro
 | --- | --- |
 | Download | You upload files. Buyers download them from their account. |
 | Licence key or code | You paste a list of keys. Each buyer gets their own as soon as they pay. |
-| Activation | You set it up after payment, then add the details the buyer needs. |
+| Activation | You set it up after payment: on the buyer's mobile number or email, or by sending a link or code. |
 | Membership | Opens every download you mark as included, for as long as it runs. |
 
 Plans are prepaid. Nothing is charged automatically: customers are reminded 7 days and 1 day before the end, and a renewal starts when the current period ends.
+
+Every plan says how it arrives, how long that takes, what the buyer has to give, the warranty and its limits **before** payment. Buyers can pay with only a name, mobile number and email. An account is made for them, and they choose a password afterwards.
+
+## Add and price products
+
+**Admin > Products > Edit many at once in a spreadsheet** downloads every plan as a CSV file for Excel or Google Sheets. Change it and import it again.
+
+- One row is one plan. A new product name adds a product, as a hidden draft unless `status` says `active`.
+- Empty cells change nothing. If any row has a mistake, nothing is imported and every mistake is listed.
+- `supplier_cost` and `supplier_note` are private. Customers never see them, and staff see the note but not the cost. Keep files that contain them out of Git.
+- `official_price` is shown crossed out. Use it only for what the brand charges today for the same plan.
+
+Each order shows your supplier note, so whoever delivers it knows where to buy the plan. **Message the customer** on the same page asks for a one-time code when a brand sends one.
+
+Settings also hold the home page headline, a combo offer (off at first) and refer and earn. If an offer would sell a plan below its cost, Settings says which one.
 
 ## Run it on your computer
 
@@ -79,7 +94,7 @@ Back up three things: the database, the `STORAGE_DIR` folder and `ENCRYPTION_KEY
 - Payment notices must carry a valid signature and the exact amount. Reporting the same payment twice delivers once.
 - Files are private and ownership is checked on every download. Uploaded pictures are re-encoded.
 - Strict Content Security Policy with nonces, HSTS, clickjacking protection and same-origin checks.
-- Staff see orders, stock, support and reviews. Only administrators see customers, money settings and exports. Every admin action is logged.
+- Staff see orders, stock, support and reviews. Only administrators see customers, supplier costs, money settings and exports. Every admin action is logged.
 
 ## Tests
 

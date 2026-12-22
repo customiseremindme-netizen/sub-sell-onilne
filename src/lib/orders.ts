@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import {
-  coupons, creditLedger, db, grants, licenseKeys, orderItems, orders, products, users, variants,
+  categories, coupons, creditLedger, db, grants, licenseKeys, orderItems, orders, products, users, variants,
   type DB, type OrderStatus, type Provider, type Tx,
 } from "@/db";
 import { decrypt, encrypt, randomCode } from "./crypto";
@@ -48,11 +48,11 @@ async function hasPaidOrder(userId: number, tx: DB) {
   return Boolean(r);
 }
 
-export async function quote(cart: CartLine[], user: User | null, opts: { coupon?: string; useCredit?: boolean } = {}, tx: DB = db) {
+export async function quote(cart: CartLine[], user: User | null, opts: { coupon?: string; useCredit?: boolean; referrerId?: number | null } = {}, tx: DB = db) {
   const s = await getSettings();
   const ids = cart.map(([id]) => id);
   const rows = ids.length
-    ? await tx.select({ v: variants, p: products }).from(variants).innerJoin(products, eq(products.id, variants.productId))
+    ? await tx.select({ v: variants, p: products, cat: categories.slug }).from(variants).innerJoin(products, eq(products.id, variants.productId)).leftJoin(categories, eq(categories.id, products.categoryId))
         .where(and(inArray(variants.id, ids), eq(variants.active, true), eq(products.status, "active")))
     : [];
   const stock = await stockFor(rows.filter((r) => r.p.type === "key").map((r) => r.v.id), 0, tx);
@@ -65,7 +65,7 @@ export async function quote(cart: CartLine[], user: User | null, opts: { coupon?
     if (left < 1) { problems.push(`${r.p.name} (${r.v.name}) is sold out.`); return []; }
     const qty = Math.min(wanted, cap, left);
     if (qty < wanted) problems.push(`${r.p.name}: quantity reduced to ${qty}, the most available per order right now.`);
-    return [{ variant: r.v, product: r.p, qty, max: Math.min(cap, left), unitPaise: r.v.pricePaise }];
+    return [{ variant: r.v, product: r.p, cat: r.cat, qty, max: Math.min(cap, left), unitPaise: r.v.pricePaise }];
   });
   const subtotal = lines.reduce((a, l) => a + l.unitPaise * l.qty, 0);
 
@@ -85,13 +85,20 @@ export async function quote(cart: CartLine[], user: User | null, opts: { coupon?
       if (!couponError) { coupon = c; discount = couponDiscount(c, subtotal); discountLabel = `Code ${c.code}`; }
     }
   }
-  if (user?.referredById && s.referralEnabled && !(await hasPaidOrder(user.id, tx))) {
-    referrerId = user.referredById; // the referrer is rewarded even if the buyer picks a coupon instead
+  const friend = user ? user.referredById : opts.referrerId;
+  if (friend && s.referralEnabled && !(user && (await hasPaidOrder(user.id, tx)))) {
+    referrerId = friend; // the referrer is rewarded even if the buyer picks a coupon instead
     if (!coupon) { discount = Math.floor((subtotal * s.referralDiscountPercent) / 100); discountLabel = "Friend's referral"; }
   }
+  // Different products together. The best single offer applies; offers never add up.
+  if (s.comboPercent > 0 && !coupon && new Set(lines.map((l) => l.product.id)).size >= s.comboMin) {
+    const combo = Math.floor((subtotal * s.comboPercent) / 100);
+    if (combo > discount) { discount = combo; discountLabel = `Combo, ${s.comboPercent}% off`; }
+  }
+  const saved = lines.reduce((a, l) => a + Math.max(0, (l.variant.comparePaise ?? 0) - l.unitPaise) * l.qty, 0);
   const creditAvailable = user ? await creditBalance(user.id, tx) : 0;
   const t = totals({ lines, discount, creditAvailable, useCredit: Boolean(opts.useCredit), gstRate: s.gstin ? s.gstRate : 0 });
-  return { lines, problems, coupon, couponError, discountLabel, referrerId, creditAvailable, gstRate: s.gstin ? s.gstRate : 0, ...t };
+  return { lines, problems, saved, coupon, couponError, discountLabel, referrerId, creditAvailable, gstRate: s.gstin ? s.gstRate : 0, ...t };
 }
 export type Quote = Awaited<ReturnType<typeof quote>>;
 

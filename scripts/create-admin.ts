@@ -14,7 +14,7 @@ async function main() {
   const passwordHash = await hashPassword(password);
   const [old] = await db.select().from(users).where(eq(users.email, address)).limit(1);
   if (old) {
-    await db.update(users).set({ role: "admin", status: "active", passwordHash, failedLogins: 0, lockedUntil: null }).where(eq(users.id, old.id));
+    await db.update(users).set({ role: "admin", status: "active", passwordHash, hasPassword: true, failedLogins: 0, lockedUntil: null }).where(eq(users.id, old.id));
     await db.delete(sessions).where(eq(sessions.userId, old.id));
   } else {
     await db.insert(users).values({ email: address, name, passwordHash, role: "admin", emailVerifiedAt: new Date(), referralCode: randomCode(8) });

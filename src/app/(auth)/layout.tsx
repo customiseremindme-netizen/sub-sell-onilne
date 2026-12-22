@@ -11,7 +11,7 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="wrap flex h-16 items-center justify-between"><Logo name={s.storeName} /><ThemeToggle /></header>
-      <main className="grid flex-1 place-items-center px-4 pb-16 pt-4"><div className="pass issue w-full max-w-md shadow-card">{children}</div></main>
+      <main className="grid flex-1 place-items-center px-4 pb-16 pt-4"><div className="card w-full max-w-md shadow-card">{children}</div></main>
     </div>
   );
 }

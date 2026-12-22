@@ -33,6 +33,8 @@ export async function guard(fn: () => Promise<FormState>): Promise<FormState> {
 export const zEmail = z.string().trim().toLowerCase().max(190).pipe(z.email("Enter a valid email address."));
 export const zName = z.string().trim().min(2, "Enter your name.").max(100);
 export const zPhone = z.string().trim().transform((s) => s.replace(/[\s-]/g, "")).pipe(z.string().regex(/^(\+?\d{10,15})?$/, "Enter a valid phone number.")).transform((s) => s || null);
+/** An Indian mobile number in any common spelling, kept as its 10 digits. */
+export const zMobile = z.string().transform((s) => s.replace(/[\s\-()]/g, "").replace(/^(\+?91|0)(?=\d{10}$)/, "")).pipe(z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit mobile number."));
 const COMMON = ["password", "12345678", "qwerty", "iloveyou", "admin123", "welcome1", "letmein", "india123", "abcd1234", "11111111"];
 export const zPassword = z.string().min(10, "Use at least 10 characters.").max(128, "Use at most 128 characters.")
   .refine((p) => new Set(p).size >= 5, "Use a wider mix of characters.")

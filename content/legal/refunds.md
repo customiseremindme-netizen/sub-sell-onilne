@@ -5,22 +5,24 @@ Digital products are delivered straight away and cannot be handed back, so refun
 Ask within **{{refund_days}} working days** of delivery and we will refund you, or replace the product if you prefer, when:
 
 - we could not deliver what you paid for;
-- a key or code did not work when you first used it, and we cannot replace it;
+- a code or link did not work when you first used it, and we cannot replace it;
+- a plan we activated stopped before its warranty days ended, and we cannot put it right;
 - the product is materially different from its description;
 - you were charged twice, or charged for an order that was cancelled.
 
-If your product has a warranty, you can also ask at any time during the warranty period.
+Every plan shows its warranty days before you pay. You can ask at any time during those days. If we cannot fix or replace a plan that stopped part-way, we refund the days you did not get.
 
 ## When we cannot refund you
 
 - You changed your mind after opening a key, downloading a file or using an activation.
 - The product works, but your device does not meet the requirements on the product page.
 - The product was used, shared or resold in a way our terms or its maker's terms do not allow.
-- You gave a wrong email or account for an activation and it is already complete. Tell us quickly and we will try to help.
+- You gave a wrong mobile number, email or account and the plan is already active on it. Tell us quickly and we will try to help.
+- The brand refused the plan for a reason we showed under **Read before you buy**, such as an account that already has a plan, or an account from another country.
 
 ## Cancelling before delivery
 
-You can cancel an order that is not paid from the order page. If you have paid and the product is not delivered yet, contact us and we will cancel it and refund you in full.
+You can cancel an order that is not paid from the order page. If you have paid and the product is not delivered or activated yet, contact us and we will cancel it and refund you in full. If it is still not delivered 48 hours after you paid, you can choose a full refund whatever the reason.
 
 ## Memberships and plans
 

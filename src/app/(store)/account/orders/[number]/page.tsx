@@ -4,8 +4,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq, inArray } from "drizzle-orm";
 import { Reveal } from "@/components/Reveal";
+import { SetPassword } from "@/components/SetPassword";
 import { ItemChip, Notice, OrderChip } from "@/components/ui";
-import { db, grants, orderItems, orders, productFiles } from "@/db";
+import { db, grants, orderItems, orders, productFiles, products } from "@/db";
+import { Markdown } from "@/lib/markdown";
 import { requireUser } from "@/lib/auth";
 import { addDays, bytes, day, dayTime, rupees } from "@/lib/format";
 import { expiryText } from "@/lib/orders";
@@ -19,6 +21,7 @@ export default async function Order({ params, searchParams }: { params: Promise<
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, o.id));
   const own = await db.select().from(grants).where(inArray(grants.orderItemId, items.map((i) => i.id)));
   const files = await db.select().from(productFiles).where(inArray(productFiles.productId, items.map((i) => i.productId)));
+  const help = new Map((await db.select({ id: products.id, howTo: products.howTo, when: products.deliveryTime }).from(products).where(inArray(products.id, items.map((i) => i.productId)))).map((p) => [p.id, p]));
   const waiting = items.some((i) => i.fulfilment === "awaiting_manual" || i.fulfilment === "awaiting_stock");
   const fresh = (await searchParams).new;
   return (
@@ -32,6 +35,7 @@ export default async function Order({ params, searchParams }: { params: Promise<
         {o.status === "review" && <Notice tone="warn">We are checking your payment{o.utr && ` (reference ${o.utr})`}. You will get an email as soon as it is confirmed.</Notice>}
         {o.status === "cancelled" && <Notice>This order was cancelled and nothing was delivered. If you did pay, <Link className="font-semibold underline" href={`/support?topic=payment&order=${o.number}`}>tell us</Link> and we will find the payment.</Notice>}
       </div>
+      {!u.hasPassword && <div className="mt-4"><SetPassword email={u.email} /></div>}
       <ul className="mt-5 grid gap-4">
         {items.map((it) => {
           const g = own.find((x) => x.orderItemId === it.id);
@@ -41,12 +45,14 @@ export default async function Order({ params, searchParams }: { params: Promise<
             <li key={it.id} className="card p-5">
               <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"><div><h2 className="text-xl">{it.productName}</h2><p className="text-muted">{it.variantName}{it.qty > 1 && `, ${it.qty} of these`}</p></div>{o.paidAt && <ItemChip s={it.fulfilment} />}</div>
               {it.activationInput && <p className="mt-2 text-muted">You asked us to use: <strong className="text-ink">{it.activationInput}</strong></p>}
+              {o.paidAt && (it.fulfilment === "awaiting_manual" || it.fulfilment === "awaiting_stock") && <p className="mt-2 text-muted">{help.get(it.productId)?.when ? `Usually ready ${help.get(it.productId)!.when!.replace(/^[A-Z]/, (c) => c.toLowerCase())}. ` : ""}We email you the moment it is.</p>}
               {it.fulfilment === "delivered" && (
                 <div className="mt-4 grid gap-3">
                   {it.type === "key" && <Reveal id={it.id} label={it.qty > 1 ? "Show my keys" : "Show my key"} />}
                   {it.type === "manual" && <Reveal id={it.id} label="Show details" />}
                   {it.type === "file" && mine.map((f) => <a key={f.id} href={`/api/download/${f.id}`} className="btn btn-brand btn-sm justify-self-start"><Download size={17} />{f.name} <span className="font-normal opacity-80">{bytes(f.size)}</span></a>)}
                   {it.type === "membership" && <Link href="/account/library" className="btn btn-brand btn-sm justify-self-start">Open your library</Link>}
+                  {help.get(it.productId)?.howTo && it.type !== "file" && <details className="rounded-xl bg-tint px-4 py-2.5"><summary className="font-semibold">How to activate it</summary><div className="pt-2"><Markdown text={help.get(it.productId)!.howTo!} /></div></details>}
                   <p className="text-muted">{g && expiryText(g.endsAt)}{covered && covered > new Date() && `. Covered by warranty until ${day(covered)}`}</p>
                 </div>
               )}

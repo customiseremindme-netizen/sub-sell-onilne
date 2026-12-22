@@ -26,12 +26,14 @@ export const slugify = (s: string) =>
 export const DAY = 86_400_000;
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * DAY);
 
-export const DELIVERY_LABEL = {
-  file: "Instant download",
-  key: "Instant key delivery",
-  manual: "Activated by our team",
-  membership: "Instant access",
+/** Where a plan ends up. This is the first thing a buyer needs to know, so every product shows it. */
+export const ACCESS_LABEL = {
+  number: "On your mobile number", email: "On your own email", link: "Link for your own account", code: "Code for your own account", file: "Download", membership: "Opens in your account",
 } as const;
+export type AccessKind = keyof typeof ACCESS_LABEL;
+export const accessOf = (p: { type: "file" | "key" | "manual" | "membership"; access?: string | null }): AccessKind =>
+  p.type === "file" ? "file" : p.type === "membership" ? "membership" : p.type === "key" ? "code" : p.access && p.access in ACCESS_LABEL ? (p.access as AccessKind) : "email";
+export const arrives = (p: { type: "file" | "key" | "manual" | "membership"; deliveryTime?: string | null }) => p.deliveryTime || (p.type === "manual" ? "Within 24 hours" : "Straight after payment");
 export const TYPE_LABEL = { file: "Download", key: "Licence key", manual: "Activation", membership: "Membership" } as const;
 
 export const INDIAN_STATES = [
@@ -41,3 +43,12 @@ export const INDIAN_STATES = [
   "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura",
   "Uttar Pradesh", "Uttarakhand", "West Bengal",
 ];
+/** Whole percent below the official price, or 0 when the difference is too small to mention. */
+export const percentOff = (v: { pricePaise: number; comparePaise: number | null }) => {
+  const off = v.comparePaise && v.comparePaise > v.pricePaise ? Math.floor((1 - v.pricePaise / v.comparePaise) * 100) : 0;
+  return off >= 5 ? off : 0;
+};
+/** True when the buyer has to type a mobile number, so that it can be checked before they pay. */
+export const wantsNumber = (p: { access?: string | null; activationPrompt?: string | null }) => p.access === "number" || /\bmobile number\b/i.test(p.activationPrompt ?? "");
+/** The checkout question, with the product's name in front unless the question already says it. */
+export const askLabel = (p: { name: string; activationPrompt?: string | null }) => (p.activationPrompt!.toLowerCase().includes(p.name.split(/[ ,]/)[0]!.toLowerCase()) ? p.activationPrompt! : `${p.name}: ${p.activationPrompt}`);

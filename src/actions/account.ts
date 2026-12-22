@@ -23,10 +23,27 @@ export async function updateProfile(_: FormState, fd: FormData) {
   });
 }
 
+/** For people who bought without a password. Their session is the proof; everyone else must type the old one. */
+export async function setFirstPassword(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const u = await requireUser("/account/security");
+    if (u.hasPassword) return fail("You already have a password. Change it on the security page.");
+    const f = parse(z.object({ password: zPassword }), fd);
+    if (f.bad) return f.bad;
+    await db.update(users).set({ passwordHash: await hashPassword(f.data.password), hasPassword: true }).where(and(eq(users.id, u.id), eq(users.hasPassword, false)));
+    await db.delete(tokens).where(and(eq(tokens.userId, u.id), eq(tokens.type, "reset")));
+    await signOutEverywhere(u.id, await currentSessionId());
+    await audit(u, "password.set");
+    revalidatePath("/account", "layout");
+    return done("Password saved. Use it with your email to sign in on any device.");
+  });
+}
+
 /** Sensitive changes ask for the password again, so an unlocked screen is not enough. */
 async function confirmPassword(fd: FormData, field = "current") {
   const u = await requireUser("/account/security");
   if (!(await rateLimit(`confirm:${u.id}`, 10, 900))) return { u, bad: fail(TOO_MANY) };
+  if (!u.hasPassword) return { u, bad: fail("Choose a password first, at the top of the Security page.") };
   if (!(await verifyPassword(String(fd.get(field) || ""), u.passwordHash))) return { u, bad: fail("Please check the highlighted fields.", { [field]: "That is not your current password." }) };
   return { u, bad: null };
 }
@@ -37,7 +54,7 @@ export async function changePassword(_: FormState, fd: FormData) {
     if (bad) return bad;
     const f = parse(z.object({ password: zPassword }), fd);
     if (f.bad) return f.bad;
-    await db.update(users).set({ passwordHash: await hashPassword(f.data.password) }).where(eq(users.id, u.id));
+    await db.update(users).set({ passwordHash: await hashPassword(f.data.password), hasPassword: true }).where(eq(users.id, u.id));
     await db.delete(tokens).where(and(eq(tokens.userId, u.id), eq(tokens.type, "reset")));
     await signOutEverywhere(u.id, await currentSessionId());
     await audit(u, "password.change");

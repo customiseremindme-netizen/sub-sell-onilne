@@ -19,7 +19,7 @@ export async function createTicket(_: FormState, fd: FormData) {
     const f = parse(z.object({
       name: u ? z.string().optional() : zName, email: u ? z.string().optional() : zEmail,
       category: z.enum(Object.keys(TICKET_CATEGORIES) as [string, ...string[]], "Choose a topic."), order: z.string().trim().max(20).optional(),
-      subject: z.string().trim().min(4, "Add a short subject.").max(150), body: z.string().trim().min(10, "Tell us a little more.").max(5000),
+      subject: z.string().trim().min(4, "Choose or write what it is about.").max(150), body: z.string().trim().min(10, "Tell us a little more.").max(5000),
     }), fd);
     if (f.bad) return f.bad;
     if (!(await rateLimit(`ticket:${u?.id ?? (await clientIp())}`, u ? 6 : 20, 3600))) return fail(TOO_MANY);

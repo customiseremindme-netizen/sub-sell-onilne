@@ -2,6 +2,7 @@ import Link from "next/link";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { resendVerification } from "@/actions/auth";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { SetPassword } from "@/components/SetPassword";
 import { Empty, OrderChip } from "@/components/ui";
 import { db, grants, orders, products } from "@/db";
 import { requireUser } from "@/lib/auth";
@@ -18,6 +19,7 @@ export default async function Account() {
   return (
     <>
       <h1 className="text-[clamp(1.8rem,4vw,2.5rem)]">Hello, {u.name.split(" ")[0]}</h1>
+      {!u.hasPassword && <div className="mt-5"><SetPassword email={u.email} /></div>}
       {!u.emailVerifiedAt && <div className="mt-5 rounded-xl bg-warn-bg px-4 py-3 text-warn"><p>Please confirm <strong>{u.email}</strong>. We need a working address to help you if you lose access.</p><ActionForm action={resendVerification} className="mt-2"><Submit className="font-semibold underline">Send the link again</Submit></ActionForm></div>}
       {!recent.length ? <div className="mt-6"><Empty title="Your purchases will show up here" href="/shop" cta="Browse the shop" /></div> : (
         <div className="mt-6 grid gap-5 xl:grid-cols-2">

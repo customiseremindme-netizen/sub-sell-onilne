@@ -26,9 +26,9 @@ export default async function Pay({ params }: { params: Promise<{ number: string
   const qr = upi ? await QRCode.toDataURL(upi, { margin: 1, width: 480, errorCorrectionLevel: "M" }) : "";
   return (
     <div className="wrap max-w-lg pt-10">
-      <div className="pass shadow-card">
+      <div className="card overflow-hidden shadow-card">
         <div className="p-6"><h1 className="text-2xl">Pay for order {o.number}</h1><p className="num mt-3 text-[2.6rem] font-bold leading-none">{rupees(o.totalPaise)}</p><p className="mt-3 text-muted">We are holding this order until {dayTime(o.expiresAt)}.</p></div>
-        <div className="tear" />
+        <div className="border-t border-line" />
         <div className="grid gap-4 p-6">
           {o.provider === "razorpay" && o.providerOrderId && <RazorpayButton keyId={RAZORPAY.keyId} orderId={o.providerOrderId} number={o.number} amount={o.totalPaise} store={s.storeName} label={`Pay ${rupees(o.totalPaise)}`} buyer={{ name: o.billingName, email: o.email, contact: o.billingPhone ?? "" }} nonce={(await headers()).get("x-nonce") ?? undefined} />}
           {o.provider === "demo" && DEMO_PAYMENTS && <ActionForm action={simulatePayment}><input type="hidden" name="number" value={o.number} /><Submit className="btn btn-gold !min-h-13 w-full text-lg">Simulate a successful payment</Submit></ActionForm>}

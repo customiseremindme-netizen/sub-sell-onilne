@@ -13,25 +13,23 @@
   unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0, U+2113;
 }
 
-:root {
+:root, :root[data-theme="light"] {
   color-scheme: light;
-  --page: #f5f2fa; --surface: #ffffff; --tint: #ece5f6; --line: #dcd2ea;
-  --ink: #24143a; --muted: #665579; --brand: #4b1d7a; --brand-ink: #ffffff;
-  --gold: #ffb71b; --gold-hover: #ffc648; --gold-ink: #24143a;
+  --page: #f6f3fa; --surface: #ffffff; --tint: #ebe4f5; --line: #dad0e8;
+  --ink: #24143a; --muted: #63527a; --brand: #4b1d7a; --brand-ink: #ffffff;
+  --gold: #ffb71b; --gold-hover: #ffc648; --gold-ink: #24143a; --logo: #4b1d7a; --logo-tick: #ffb71b;
   --good: #0b6b45; --good-bg: #dcf3e7; --warn: #7a4a00; --warn-bg: #ffeec7; --bad: #a81f1f; --bad-bg: #fce3e1;
   --chart: #6b35a8;
   --shadow: 0 1px 2px rgb(36 20 58 / .05), 0 10px 28px -14px rgb(36 20 58 / .18);
 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark;
-  --page: #150c22; --surface: #20142f; --tint: #2e1f43; --line: #3c2b54;
-  --ink: #f3edfb; --muted: #b7a8cc; --brand: #c9a3f5; --brand-ink: #1d0f30;
-  --gold-hover: #ffc648; --good: #6fdcab; --good-bg: #12382a; --warn: #ffd37a; --warn-bg: #42300c; --bad: #ff9d96; --bad-bg: #471c1c;
-  --chart: #9a62dc; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 12px 30px -14px rgb(0 0 0 / .6); } }
-:root[data-theme="dark"] { color-scheme: dark;
-  --page: #150c22; --surface: #20142f; --tint: #2e1f43; --line: #3c2b54;
-  --ink: #f3edfb; --muted: #b7a8cc; --brand: #c9a3f5; --brand-ink: #1d0f30;
-  --gold-hover: #ffc648; --good: #6fdcab; --good-bg: #12382a; --warn: #ffd37a; --warn-bg: #42300c; --bad: #ff9d96; --bad-bg: #471c1c;
-  --chart: #9a62dc; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 12px 30px -14px rgb(0 0 0 / .6); }
+/* The shop opens dark. The light theme is one tap away in the header, and always used on paper. */
+@media not print { :root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #130b1e; --surface: #1d122b; --tint: #2c1e3f; --line: #3b2a52;
+  --ink: #f8f3fe; --muted: #b8aacb; --brand: #ffc34f; --brand-ink: #24143a; --logo: #ffb71b; --logo-tick: #24143a;
+  --good: #74e0b0; --good-bg: #12382a; --warn: #ffd37a; --warn-bg: #42300c; --bad: #ff9d96; --bad-bg: #471c1c;
+  --chart: #9a62dc; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 36px -16px rgb(0 0 0 / .7);
+} }
 
 @theme inline {
   --font-sans: "Anek", system-ui, sans-serif;
@@ -97,13 +95,26 @@
 .tear::before, .tear::after { content: ""; position: absolute; top: -11px; width: 20px; height: 20px; border-radius: 50%; background: var(--under, var(--page)); border: 1px solid var(--line); }
 .tear::before { left: calc(-1rem - 11px); } .tear::after { right: calc(-1rem - 11px); }
 
-a.pass { transition: transform .2s cubic-bezier(.2, .7, .3, 1), border-color .2s, box-shadow .2s; }
-@media (hover: hover) { a.pass:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--brand) 50%, var(--line)); box-shadow: var(--shadow); } }
+/* A product as a prepaid card, with the same side notches as the logo. All sizes follow the card's own width. */
+.face { display: block; container-type: inline-size; aspect-ratio: 8 / 5; }
+.face-in { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; border-radius: 5cqw; -webkit-mask: radial-gradient(circle 4.2cqw at 0 50%, #0000 97%, #000) 0 0 / 51% 100% no-repeat, radial-gradient(circle 4.2cqw at 100% 50%, #0000 97%, #000) 100% 0 / 51% 100% no-repeat; mask: radial-gradient(circle 4.2cqw at 0 50%, #0000 97%, #000) 0 0 / 51% 100% no-repeat, radial-gradient(circle 4.2cqw at 100% 50%, #0000 97%, #000) 100% 0 / 51% 100% no-repeat; }
+.face-glyph { position: absolute; right: -5cqw; bottom: -8cqw; width: 48cqw; height: 48cqw; opacity: .22; transition: transform .45s cubic-bezier(.2, .7, .3, 1); }
+.face-name { position: absolute; left: 7.5cqw; top: 6.5cqw; font-weight: 750; line-height: .98; letter-spacing: -.02em; white-space: nowrap; }
+.face-label { position: absolute; left: 7.5cqw; bottom: 6cqw; font-size: max(6cqw, .8rem); font-weight: 600; line-height: 1.1; }
+.tile { position: relative; } .tile h3 a:focus-visible { border-radius: 1rem; } .tile .face { transition: transform .25s cubic-bezier(.2, .7, .3, 1); }
+@media (hover: hover) { .tile:hover .face { transform: translateY(-4px); } .tile:hover .face-glyph { transform: scale(1.1) rotate(-5deg); } }
+
+/* The home page wallet: cards overlap so that each one shows its name and price. */
+.wallet { display: grid; }
+.wallet > li { container-type: inline-size; animation: deal .6s cubic-bezier(.2, .8, .25, 1) both; animation-delay: calc(var(--i) * 70ms); }
+.wallet > li:not(:first-child) { margin-top: calc(var(--peek, 5rem) - 100% * 5 / 8); }
+.wallet a { position: relative; display: block; aspect-ratio: 8 / 5; overflow: hidden; border-radius: 1.35rem; padding: 1.15rem 1.35rem; box-shadow: 0 -8px 22px -8px rgb(0 0 0 / .45); transition: transform .3s cubic-bezier(.2, .7, .3, 1); }
+@media (hover: hover) { .wallet a:hover { transform: translateY(-.8rem); } }
+.wallet a:focus-visible { transform: translateY(-.8rem); border-radius: 1.35rem; }
+@keyframes deal { from { opacity: 0; transform: translateY(5rem); } }
 
 .pop { animation: pop .28s cubic-bezier(.2, .8, .3, 1.2); }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } }
-.issue { animation: issue .55s cubic-bezier(.2, .75, .25, 1) both; }
-@keyframes issue { from { opacity: 0; transform: translateY(28px) rotate(-1.5deg); } }
 .skeleton { background: var(--tint); border-radius: .75rem; animation: breathe 1.4s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: .45; } }
 details > summary { list-style: none; } details > summary::-webkit-details-marker { display: none; }
@@ -111,6 +122,4 @@ details[open] > summary .turn { transform: rotate(45deg); } .turn { transition: 
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 @media print { .no-print { display: none !important; } body { background: #fff; color: #000; } }
-.theme-sun { display: none; }
-:root[data-theme="dark"] .theme-sun { display: block; } :root[data-theme="dark"] .theme-moon { display: none; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .theme-sun { display: block; } :root:not([data-theme="light"]) .theme-moon { display: none; } }
+:root[data-theme="light"] .theme-sun, :root[data-theme="dark"] .theme-moon { display: none; }

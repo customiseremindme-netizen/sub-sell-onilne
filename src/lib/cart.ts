@@ -1,5 +1,7 @@
 import "server-only";
+import { and, eq } from "drizzle-orm";
 import { cookies } from "next/headers";
+import { db, users } from "@/db";
 import { IS_HTTPS } from "./env";
 import type { CartLine } from "./orders";
 
@@ -21,4 +23,11 @@ export async function writeCoupon(code: string | null) {
   const jar = await cookies();
   if (code) jar.set("coupon", code, { httpOnly: true, sameSite: "lax", secure: IS_HTTPS, path: "/", maxAge: 86400 });
   else jar.delete("coupon");
+}
+/** The friend whose invite link a visitor arrived with, if any. */
+export async function guestReferrer() {
+  const code = (await cookies()).get("ref")?.value.toUpperCase().slice(0, 16);
+  if (!code) return null;
+  const [u] = await db.select({ id: users.id }).from(users).where(and(eq(users.referralCode, code), eq(users.status, "active"))).limit(1);
+  return u?.id ?? null;
 }

@@ -1,9 +1,11 @@
+import { zMobile } from "@/lib/form";
+import { csvCell, csvRow, parseCsv, readSheet } from "@/lib/sheet";
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { isValidElement, type ReactElement } from "react";
 import { blindIndex, checkTotp, decrypt, encrypt, hashPassword, totpAt, verifyPassword } from "@/lib/crypto";
 import { Markdown } from "@/lib/markdown";
-import { couponDiscount, GSTIN_RE, splitGst, totals } from "@/lib/pricing";
+import { afterOffer, couponDiscount, GSTIN_RE, splitGst, totals } from "@/lib/pricing";
 import { validCheckoutSignature, validWebhookSignature } from "@/lib/razorpay";
 
 const pct = (value: number, x = {}) => ({ type: "percent" as const, value, minPaise: 0, maxDiscountPaise: null, ...x });
@@ -27,6 +29,16 @@ describe("prices", () => {
     expect(splitGst(1800, "Tamil Nadu", "Kerala")).toEqual({ igst: 1800, cgst: 0, sgst: 0 });
     expect(GSTIN_RE.test("33ABCDE1234F1Z5")).toBe(true);
     expect(GSTIN_RE.test("33ABCDE1234F1X5")).toBe(false);
+  });
+});
+
+describe("offers", () => {
+  it("shows when an offer sells a plan for less than it costs", () => {
+    const v = { pricePaise: 33900, costPaise: 30000 };
+    expect(afterOffer(v, { percent: 0 })).toBe(3900);
+    expect(afterOffer(v, { percent: 10 })).toBe(510);
+    expect(afterOffer(v, { percent: 5, rewardPaise: 2500, minPaise: 29900 })).toBe(-295);
+    expect(afterOffer(v, { percent: 5, rewardPaise: 2500, minPaise: 40000 })).toBe(2205);
   });
 });
 
@@ -69,5 +81,38 @@ describe("page text", () => {
     const out = Markdown({ text: "[x](javascript:alert(1)) <script>alert(1)</script> [ok](/legal/terms)" });
     expect(find(out, "script")).toHaveLength(0);
     expect(JSON.stringify(out)).not.toMatch(/"href":"javascript:/i);
+  });
+});
+
+describe("product spreadsheet", () => {
+  const head = "product,plan,price,official_price,supplier_cost,about\r\n";
+  it("reads quotes, line breaks, rupee signs and semicolons", () => {
+    expect(parseCsv('\ufeffa,b\r\n"x, ""y""","1\n2"\r\n\r\n')).toEqual([["a", "b"], ['x, "y"', "1\n2"]]);
+    expect(parseCsv("a;b\n1;2")).toEqual([["a", "b"], ["1", "2"]]);
+    const { rows, errors } = readSheet(head + 'SonyLIV,1 year,"₹1,449.50",,199,"- one\n- two"');
+    expect(errors).toEqual([]);
+    expect(rows[0]).toMatchObject({ slug: "sonyliv", price: 144950, supplier_cost: 19900, about: "- one\n- two" });
+    expect(rows[0]!.official_price).toBeUndefined();
+  });
+  it("names the row of every mistake", () => {
+    expect(readSheet("product,plan\nA,B").errors[0]).toContain("price");
+    const { errors } = readSheet(head + "Zee,1 year,free,,,\nZee,1 year,10,,,\nzee,1 YEAR,10,,,\nZee,2 years,-5,,,");
+    expect(errors).toHaveLength(3);
+    expect(errors[0]).toMatch(/^Row 2: price/);
+    expect(errors[1]).toMatch(/^Row 4: .*twice/);
+    expect(errors[2]).toMatch(/^Row 5: price/);
+  });
+  it("cannot smuggle a formula, and reads back what it wrote", () => {
+    expect(csvCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
+    expect(csvCell(-5)).toBe('"-5"');
+    const cells = ["Plan", "1 year", "10", "", "", "- a\n- b, \"c\""];
+    expect(readSheet(head + csvRow(cells)).rows[0]!.about).toBe("- a\n- b, \"c\"");
+  });
+});
+
+describe("mobile numbers", () => {
+  it("accepts common spellings and refuses the rest", () => {
+    for (const x of ["9876543210", "+91 98765 43210", "0987-654-3210", "919876543210"]) expect(zMobile.parse(x)).toBe("9876543210");
+    for (const x of ["", "12345", "1234567890", "98765432101", "me@example.com"]) expect(zMobile.safeParse(x).success).toBe(false);
   });
 });

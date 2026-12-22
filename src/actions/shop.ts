@@ -4,13 +4,14 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
-import { db, orders, products, variants } from "@/db";
-import { clientIp, getUser, requireUser } from "@/lib/auth";
-import { readCart, readCoupon, writeCart, writeCoupon } from "@/lib/cart";
+import { db, orders, products, users, variants } from "@/db";
+import { clientIp, getUser, issueToken, requireUser, startSession } from "@/lib/auth";
+import { guestReferrer, readCart, readCoupon, writeCart, writeCoupon } from "@/lib/cart";
+import { hashPassword, newToken, randomCode } from "@/lib/crypto";
 import { DEMO_PAYMENTS, razorpayReady } from "@/lib/env";
-import { fail, done, guard, parse, zCheck, zId, zName, zPhone, type FormState } from "@/lib/form";
-import { INDIAN_STATES } from "@/lib/format";
-import { alertAdmin, flushEmails } from "@/lib/mail";
+import { fail, done, guard, parse, zCheck, zEmail, zId, zMobile, zName, zPhone, type FormState } from "@/lib/form";
+import { INDIAN_STATES, wantsNumber } from "@/lib/format";
+import { alertAdmin, flushEmails, queueEmail } from "@/lib/mail";
 import { cancelOrder, markPaid, placeOrder, quote } from "@/lib/orders";
 import { GSTIN_RE } from "@/lib/pricing";
 import { rateLimit, TOO_MANY } from "@/lib/ratelimit";
@@ -62,23 +63,46 @@ const optional = (re: RegExp, msg: string) => z.string().trim().toUpperCase().re
 
 export async function checkout(_: FormState, fd: FormData) {
   return guard(async () => {
-    const user = await requireUser("/checkout");
+    let user = await getUser();
+    const guest = !user, s = await getSettings();
     const f = parse(z.object({
-      name: zName, phone: zPhone, state: z.enum(INDIAN_STATES as [string, ...string[]], "Choose your state."), gstin: optional(GSTIN_RE, "Enter a valid 15-character GSTIN."),
+      name: zName, phone: guest ? zMobile : zPhone, email: guest ? zEmail : z.string().optional(),
+      state: s.gstin ? z.enum(INDIAN_STATES as [string, ...string[]], "Choose your state.") : z.string().optional(), gstin: optional(GSTIN_RE, "Enter a valid 15-character GSTIN."),
       provider: z.enum(["razorpay", "upi", "demo", "credit"], "Choose how to pay."), useCredit: zCheck.default(false),
       terms: zCheck.default(false).refine(Boolean, "Please accept the terms to place your order."), expectedTotal: z.coerce.number().int().min(0),
     }), fd);
     if (f.bad) return f.bad;
-    const s = await getSettings();
     const allowed = { razorpay: s.razorpayEnabled && razorpayReady(), upi: s.upiEnabled && Boolean(s.upiId), demo: DEMO_PAYMENTS, credit: f.data.expectedTotal === 0 };
     if (!allowed[f.data.provider]) return fail("That payment method is not available. Please choose another.");
-    if (!(await rateLimit(`checkout:${user.id}`, 15, 900))) return fail(TOO_MANY);
-
-    const activation: Record<number, string> = {};
+    const cart = await readCart();
+    const activation: Record<number, string> = {}, wrong: Record<string, string> = {};
     for (const [k, v] of fd.entries()) { const m = /^activation-(\d+)$/.exec(k); if (m && typeof v === "string") activation[Number(m[1])] = v; }
+    // A typing mistake here would activate the plan for a stranger, so check it before any money moves.
+    for (const l of (await quote(cart, user)).lines) {
+      const id = l.variant.id, typed = (activation[id] ?? "").trim();
+      if (l.product.type !== "manual" || !l.product.activationPrompt) continue;
+      if (wantsNumber(l.product)) { const n = zMobile.safeParse(typed); if (n.success) activation[id] = n.data; else wrong[`activation-${id}`] = "Enter the 10-digit mobile number."; }
+      else if (!typed) wrong[`activation-${id}`] = "Please fill this in.";
+      else if (l.product.access === "email" && /e-?mail/i.test(l.product.activationPrompt) && !zEmail.safeParse(typed).success) wrong[`activation-${id}`] = "Enter a valid email address.";
+    }
+    if (Object.keys(wrong).length) return fail("Please check the highlighted fields.", wrong);
+
+    if (!user) {
+      if (!(await rateLimit(`guest:${await clientIp()}`, 40, 3600))) return fail(TOO_MANY);
+      const email = f.data.email!;
+      const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+      if (taken) return fail("Please check the highlighted fields.", { email: "You already have an account with this email. Sign in first, and your cart will still be here." });
+      // The order needs an owner, so make an account that has no usable password yet.
+      const [{ insertId }] = await db.insert(users).values({ name: f.data.name, email, phone: f.data.phone, passwordHash: await hashPassword(newToken()), hasPassword: false, referralCode: randomCode(8), referredById: await guestReferrer() });
+      await startSession({ id: insertId, role: "customer" });
+      [user] = await db.select().from(users).where(eq(users.id, insertId)).limit(1) as [NonNullable<typeof user>];
+      const t = await issueToken(insertId, "reset", 7 * 24 * 60);
+      await queueEmail({ to: email, subject: `Your ${s.storeName} account`, heading: "Choose a password for your account", lines: ["Your order and everything in it is kept in an account under this email. Choose a password so you can open it from any device. The link works once, for 7 days."], cta: { label: "Choose a password", path: `/reset-password?token=${t}` } });
+    }
+    if (!(await rateLimit(`checkout:${user.id}`, 15, 900))) return fail(TOO_MANY);
     const o = await placeOrder({
-      user, cart: await readCart(), coupon: await readCoupon(), useCredit: f.data.useCredit, provider: f.data.provider,
-      billing: { name: f.data.name, phone: f.data.phone, state: f.data.state, gstin: f.data.gstin }, activation, expectedTotal: f.data.expectedTotal, ip: await clientIp(),
+      user, cart, coupon: await readCoupon(), useCredit: f.data.useCredit, provider: f.data.provider,
+      billing: { name: f.data.name, phone: f.data.phone, state: f.data.state || null, gstin: f.data.gstin }, activation, expectedTotal: f.data.expectedTotal, ip: await clientIp(),
     });
     after(() => flushEmails());
     if (o.paid) { await writeCart([]); redirect(`/account/orders/${o.number}?new=1`); }

@@ -4,10 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { coupons, creditLedger, db, emails, grants, licenseKeys, orderItems, orders, pool, products, users, variants } from "@/db";
 import { blindIndex, decrypt, encrypt, randomCode } from "@/lib/crypto";
 import { DAY } from "@/lib/format";
-import { listProducts } from "@/lib/catalog";
+import { getMembership, getProduct, listProducts } from "@/lib/catalog";
 import { runJobs } from "@/lib/jobs";
 import { activeMembership, canDownload, cancelOrder, creditBalance, deliverManual, itemKeys, markPaid, placeOrder, quote, refundOrder, replaceKey, retryAwaitingStock, stockFor } from "@/lib/orders";
 import { rateLimit } from "@/lib/ratelimit";
+import { saveSettings } from "@/lib/settings";
 
 let n = 0;
 const person = async (x: Partial<typeof users.$inferInsert> = {}) => {
@@ -33,6 +34,7 @@ beforeAll(() => migrate(db, { migrationsFolder: "./drizzle" }));
 beforeEach(async () => {
   const [rows] = (await db.execute(sql`SHOW TABLES`)) as unknown as [Record<string, string>[]];
   for (const r of rows) { const t = Object.values(r)[0]!; if (!t.startsWith("__")) await db.execute(sql.raw(`TRUNCATE TABLE \`${t}\``)); }
+  await saveSettings({});
 });
 afterAll(() => pool.end());
 
@@ -137,6 +139,51 @@ describe("supplier cost stays private", () => {
   });
 });
 
+describe("supplier notes stay private", () => {
+  it("are left out of every product the shop reads", async () => {
+    await item("manual", { costPaise: 12345 }, { supplierNote: "SECRET-SUPPLIER", access: "number" });
+    await item("membership", { costPaise: 12345 }, { supplierNote: "SECRET-SUPPLIER" });
+    const [p] = await listProducts();
+    const seen = JSON.stringify([await listProducts(), await getProduct(p!.slug), await getMembership()]);
+    expect(seen).toContain("number");
+    expect(seen).not.toMatch(/SECRET-SUPPLIER|12345|costPaise|supplierNote/);
+  });
+});
+
+describe("combo offer", () => {
+  const three = async () => Promise.all([item("manual", { pricePaise: 10000 }), item("manual", { pricePaise: 20000 }), item("manual", { pricePaise: 30000 })]);
+  it("needs different products, and is off until it is switched on", async () => {
+    const u = await person(), [a, b, c] = await three();
+    expect((await quote([[a.id, 1], [b.id, 1], [c.id, 1]], u)).discount).toBe(0);
+    await saveSettings({ comboPercent: 10, comboMin: 3 });
+    const [{ insertId: other }] = await db.insert(variants).values({ productId: a.productId, name: "Other plan", pricePaise: 5000 });
+    expect((await quote([[a.id, 1], [other, 1], [b.id, 1]], u)).discount).toBe(0);
+    const q = await quote([[a.id, 1], [b.id, 1], [c.id, 1]], u);
+    expect([q.discount, q.total]).toEqual([6000, 54000]);
+    const o = await buy(u, [[a.id, 1], [b.id, 1], [c.id, 1]]);
+    expect((await one(o.id)).discountPaise).toBe(6000);
+  });
+  it("does not add up with a code or a friend's invite", async () => {
+    await saveSettings({ comboPercent: 5, comboMin: 3, referralEnabled: true, referralDiscountPercent: 10 });
+    const friend = await person(), [a, b, c] = await three(), cart: [number, number][] = [[a.id, 1], [b.id, 1], [c.id, 1]];
+    await db.insert(coupons).values({ code: "ONE", type: "percent", value: 1 });
+    expect((await quote(cart, await person(), { coupon: "ONE" })).discount).toBe(600);
+    expect((await quote(cart, await person({ referredById: friend.id }))).discount).toBe(6000);
+  });
+});
+
+describe("buying without an account", () => {
+  it("shows a visitor the same total they are charged once their account exists", async () => {
+    await saveSettings({ referralEnabled: true, referralDiscountPercent: 10 });
+    const friend = await person(), v = await item("manual", { pricePaise: 44900, comparePaise: 149900 });
+    const before = await quote([[v.id, 1]], null, { referrerId: friend.id });
+    const after = await quote([[v.id, 1]], await person({ referredById: friend.id, hasPassword: false }));
+    expect(before.discount).toBe(4490);
+    expect([after.total, after.discount, after.saved]).toEqual([before.total, before.discount, 105000]);
+    expect((await quote([[v.id, 1]], null)).discount).toBe(0);
+  });
+});
+
 describe("codes, credit and referrals", () => {
   it("cannot use a single-use code twice, even at the same moment", async () => {
     const v = await item("file");
@@ -168,6 +215,7 @@ describe("codes, credit and referrals", () => {
   });
 
   it("rewards the friend once and takes the reward back on a full refund", async () => {
+    await saveSettings({ referralEnabled: true, referralDiscountPercent: 10, referralRewardPaise: 10000, referralMinOrderPaise: 29900 });
     const ref = await person(), u = await person({ referredById: ref.id }), v = await item("file");
     const o = await buy(u, [[v.id, 1]]);
     expect(o.total).toBe(45000);

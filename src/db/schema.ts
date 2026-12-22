@@ -11,6 +11,7 @@ const now = (name = "created_at") => datetime(name).notNull().default(sql`CURREN
 
 export type Role = "customer" | "staff" | "admin";
 export type ProductType = "file" | "key" | "manual" | "membership";
+export type Access = "number" | "email" | "link" | "code" | "file" | "membership";
 export type OrderStatus = "pending" | "review" | "paid" | "partially_refunded" | "refunded" | "cancelled";
 export type Fulfilment = "pending" | "awaiting_stock" | "awaiting_manual" | "delivered" | "revoked";
 export type Provider = "razorpay" | "upi" | "demo" | "credit";
@@ -21,6 +22,8 @@ export const users = mysqlTable("users", {
   name: varchar("name", { length: 120 }).notNull(),
   phone: varchar("phone", { length: 20 }),
   passwordHash: varchar("password_hash", { length: 255 }).notNull(),
+  /** False for people who bought without choosing a password. They can set one from their account or by email. */
+  hasPassword: boolean("has_password").notNull().default(true),
   role: varchar("role", { length: 16 }).$type<Role>().notNull().default("customer"),
   status: varchar("status", { length: 16 }).$type<"active" | "suspended" | "deleted">().notNull().default("active"),
   emailVerifiedAt: datetime("email_verified_at"),
@@ -85,6 +88,13 @@ export const products = mysqlTable("products", {
   inMembership: boolean("in_membership").notNull().default(false),
   /** For "manual" products: what to ask the buyer at checkout, e.g. "Email to activate on". */
   activationPrompt: varchar("activation_prompt", { length: 160 }),
+  /** Where the plan ends up: on the buyer's number, email, or as a link or code they redeem. */
+  access: varchar("access", { length: 16 }).$type<Access>(),
+  deliveryTime: varchar("delivery_time", { length: 60 }),
+  howTo: mediumtext("how_to"),
+  important: mediumtext("important"),
+  /** Where and how the shop buys it. Private: never send it to a customer. */
+  supplierNote: varchar("supplier_note", { length: 500 }),
   createdAt: now(),
   updatedAt: now("updated_at"),
 }, (t) => [uniqueIndex("products_slug").on(t.slug), index("products_status").on(t.status), index("products_category").on(t.categoryId)]);

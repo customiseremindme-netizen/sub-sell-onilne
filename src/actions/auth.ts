@@ -5,18 +5,11 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { db, sessions, tokens, users } from "@/db";
-import { audit, clientIp, endSession, getPendingMfa, getUser, safeNext, signOutEverywhere, startSession } from "@/lib/auth";
+import { audit, clientIp, endSession, getPendingMfa, getUser, issueToken, safeNext, signOutEverywhere, startSession } from "@/lib/auth";
 import { checkTotp, decrypt, hashPassword, newToken, randomCode, sha256, verifyPassword } from "@/lib/crypto";
 import { fail, done, guard, parse, zEmail, zName, zPassword, zCheck, type FormState } from "@/lib/form";
 import { flushEmails, queueEmail } from "@/lib/mail";
 import { rateLimit, TOO_MANY } from "@/lib/ratelimit";
-
-async function issueToken(userId: number, type: "verify" | "reset", minutes: number) {
-  await db.delete(tokens).where(and(eq(tokens.userId, userId), eq(tokens.type, type)));
-  const t = newToken();
-  await db.insert(tokens).values({ userId, type, tokenHash: sha256(t), expiresAt: new Date(Date.now() + minutes * 60_000) });
-  return t;
-}
 
 async function sendVerification(u: { id: number; email: string }) {
   const t = await issueToken(u.id, "verify", 24 * 60);
@@ -144,7 +137,7 @@ export async function resetPassword(_: FormState, fd: FormData) {
     const [t] = await db.select().from(tokens).where(and(eq(tokens.tokenHash, sha256(f.data.token)), eq(tokens.type, "reset"), gt(tokens.expiresAt, new Date()))).limit(1);
     if (!t) return fail("This link has expired or was already used. Please ask for a new one.");
     await db.delete(tokens).where(eq(tokens.id, t.id));
-    await db.update(users).set({ passwordHash: await hashPassword(f.data.password), failedLogins: 0, lockedUntil: null, emailVerifiedAt: sql`coalesce(email_verified_at, UTC_TIMESTAMP())` }).where(eq(users.id, t.userId));
+    await db.update(users).set({ passwordHash: await hashPassword(f.data.password), hasPassword: true, failedLogins: 0, lockedUntil: null, emailVerifiedAt: sql`coalesce(email_verified_at, UTC_TIMESTAMP())` }).where(eq(users.id, t.userId));
     await signOutEverywhere(t.userId);
     const [u] = await db.select().from(users).where(eq(users.id, t.userId));
     await audit(u!, "password.reset");

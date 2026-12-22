@@ -4,8 +4,7 @@ import { Moon, Sun } from "lucide-react";
 export function ThemeToggle({ className = "" }: { className?: string }) {
   const flip = () => {
     const el = document.documentElement;
-    const dark = el.dataset.theme ? el.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    const next = dark ? "light" : "dark";
+    const next = el.dataset.theme === "dark" ? "light" : "dark";
     el.dataset.theme = next;
     document.cookie = `theme=${next}; path=/; max-age=31536000; samesite=lax`;
   };

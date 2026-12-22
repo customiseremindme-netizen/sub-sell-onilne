@@ -12,15 +12,18 @@ import { saveFile } from "../src/lib/storage";
 const PAGES = [["terms", "Terms and conditions"], ["privacy", "Privacy policy"], ["refunds", "Refund policy"], ["delivery", "Delivery policy"], ["copyright", "Copyright complaints"], ["about", "About us"]] as const;
 
 const FAQS: [string, string][] = [
-  ["How fast do I get my order?", "Downloads, keys and memberships appear in your account as soon as your payment is confirmed, usually in under a minute. Activations by our team are normally done within 24 hours."],
-  ["Where do I find what I bought?", "Sign in and open [your library](/account/library). Everything you own is there, including past keys and downloads."],
-  ["Will I be charged again automatically?", "No. We do not store your card and nothing renews by itself. We send a reminder a week before a plan ends and again the day before."],
-  ["What if I renew early?", "You lose nothing. The new period starts on the day your current one ends."],
-  ["How can I pay?", "By UPI, debit or credit card, net banking or wallet. The options available today are shown at checkout."],
-  ["Something is not working. What do I do?", "Open the order in your account and choose **Report a problem**. If the product has a warranty we replace it, and if we cannot, we refund you."],
-  ["Can I get a refund?", "Yes, if we could not deliver, the product does not work or it is not as described. Ask within {{refund_days}} working days. The [refund policy](/legal/refunds) has the details."],
-  ["Do I get a GST invoice?", "Every paid order has an invoice you can print or save. Businesses can add their GSTIN at checkout."],
-  ["Is it safe to pay here?", "Payments are handled by a licensed payment provider. We never see your full card number, CVV or UPI PIN, and we will never ask for them."],
+  ["Is the plan on my own account, or a shared one?", "On your own. Each plan goes on your mobile number or email, or comes as a link or code that you use on your own account. We do not sell shared logins."],
+  ["Do you need my password or OTP?", "Never your password. A few brands send a one-time code to confirm a plan on your number. If a plan needs it, its page says so, and we ask only while we are activating your order. Never share a banking OTP or UPI PIN with anyone."],
+  ["How fast do I get my order?", "Each plan shows its time before you pay. Codes and links in stock appear in your order straight after payment. Plans we activate for you take the time shown on their page, during {{support_hours}}. If it is still not delivered after 48 hours, you can take a full refund."],
+  ["Do I need an account to buy?", "No. Your name, mobile number and email are enough. We keep your order in an account under that email, and you can choose a password whenever you like."],
+  ["Will I be charged again automatically?", "Not by us. We do not store your card, and we remind you a week before a plan ends and again the day before. If a brand asks you to add your own card to use a code, turn off auto-renewal in that app."],
+  ["Something is not working. What do I do?", "Open the order and choose **Report a problem**, or use [Product not working](/support?topic=delivery). Every plan shows its warranty days. In that time we replace it, and if we cannot, we refund you."],
+  ["Can I get a refund?", "Yes, if we could not deliver, the plan does not work or it is not as described. Ask within {{refund_days}} working days. The [refund policy](/legal/refunds) has the details."],
+  ["How can I pay?", "By UPI, debit or credit card, net banking or wallet. The options available today are shown at checkout. We never see your card number, CVV or UPI PIN."],
+  ["Where do I find what I bought?", "Sign in and open [your library](/account/library). Everything you own is there, including past codes."],
+  ["What if I renew early?", "You lose nothing here. The new period starts on the day your current one ends. If a plan cannot be added to an active one, its page says so."],
+  ["Do I get an invoice?", "Yes. Every paid order has an invoice you can print or save."],
+  ["Are you connected to these brands?", "No. We are an independent shop. Brand names are used only to say what a plan is for."],
 ];
 
 type Plan = [name: string, rupees: number, compare: number | null, days: number | null, warranty?: number, max?: number];

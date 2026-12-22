@@ -4,18 +4,20 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
+import { ACCENTS } from "@/components/Art";
 import { categories, coupons, creditLedger, db, emails, faqs, grants, licenseKeys, orderItems, orders, pages, productFiles, products, reviews, ticketMessages, tickets, users, variants, type ProductType } from "@/db";
 import { audit, requireStaff, signOutEverywhere } from "@/lib/auth";
-import { blindIndex, encrypt } from "@/lib/crypto";
+import { blindIndex, encrypt, randomCode } from "@/lib/crypto";
 import { done, fail, guard, parse, zCheck, zDateOpt, zEmail, zId, zIntOpt, zName, zOpt, zRupees, zRupeesOpt, type FormState } from "@/lib/form";
 import { addDays, day, INDIAN_STATES, rupees, slugify } from "@/lib/format";
 import { runJobs } from "@/lib/jobs";
 import { flushEmails, queueEmail } from "@/lib/mail";
-import { cancelOrder, creditBalance, deliverManual, markPaid, refundOrder, replaceKey, retryAwaitingStock } from "@/lib/orders";
+import { cancelOrder, creditBalance, deliverManual, markPaid, refundOrder, replaceKey, retryAwaitingStock, UserError } from "@/lib/orders";
 import { GSTIN_RE } from "@/lib/pricing";
 import { razorpayReady, SMTP } from "@/lib/env";
 import { refundRzp } from "@/lib/razorpay";
 import { saveSettings, SETTING_DEFAULTS, type Settings } from "@/lib/settings";
+import { readSheet } from "@/lib/sheet";
 import { deleteStored, saveImage } from "@/lib/storage";
 
 const duplicate = (e: unknown) => JSON.stringify([(e as { code?: string }).code, (e as { cause?: { code?: string } }).cause?.code]).includes("ER_DUP_ENTRY");
@@ -108,6 +110,7 @@ export async function refund(_: FormState, fd: FormData) {
 const Product = z.object({
   id: z.coerce.number().int().min(0).default(0), name: z.string().trim().min(2, "Enter a name.").max(120), slug: z.string().trim().max(120).optional(), tagline: z.string().trim().max(200), description: z.string().trim().max(20000),
   type: z.enum(["file", "key", "manual", "membership"]), categoryId: zIntOpt(1, 1e9), accent: z.string().max(16), status: z.enum(["draft", "active", "archived"]), featured: zCheck.default(false), inMembership: zCheck.default(false), activationPrompt: zOpt(160),
+  access: z.enum(["", "number", "email", "link", "code"]).default("").transform((s) => s || null), deliveryTime: zOpt(60), howTo: zOpt(10000), important: zOpt(10000), supplierNote: zOpt(500),
 });
 
 export async function saveProduct(_: FormState, fd: FormData) {
@@ -116,7 +119,7 @@ export async function saveProduct(_: FormState, fd: FormData) {
     const f = parse(Product, fd);
     if (f.bad) return f.bad;
     const { id, ...v } = f.data;
-    const values = { ...v, slug: slugify(v.slug || v.name) || `product-${Date.now()}`, activationPrompt: v.type === "manual" ? v.activationPrompt : null, inMembership: v.type === "file" && v.inMembership, updatedAt: new Date() };
+    const values = { ...v, slug: slugify(v.slug || v.name) || `product-${Date.now()}`, activationPrompt: v.type === "manual" ? v.activationPrompt : null, access: v.type === "manual" ? v.access : null, inMembership: v.type === "file" && v.inMembership, updatedAt: new Date() };
     const image = fd.get("image");
     let name: string | undefined;
     if (image instanceof File && image.size) { try { name = await saveImage(image); } catch (e) { return fail("Please check the highlighted fields.", { image: (e as Error).message }); } }
@@ -147,6 +150,49 @@ export async function saveProduct(_: FormState, fd: FormData) {
     return done();
   });
 }
+/** Adds or updates products from a spreadsheet, all or nothing. An empty cell leaves what is already there. */
+export async function importProducts(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const file = fd.get("file");
+    if (!(file instanceof File) || !file.size) return fail("Please check the highlighted fields.", { file: "Choose a CSV file." });
+    if (file.size > 1_000_000) return fail("Please check the highlighted fields.", { file: "The file is larger than 1 MB." });
+    const { rows, errors } = readSheet(await file.text());
+    for (const r of rows) if (r.colour && !(r.colour in ACCENTS)) errors.push(`Row ${r.line}: colour must be one of ${Object.keys(ACCENTS).join(", ")}.`);
+    if (errors.length) return fail(`Nothing was imported. ${errors.slice(0, 6).join(" ")}${errors.length > 6 ? ` And ${errors.length - 6} more.` : ""}`);
+    if (!rows.length) return fail("The file has no products in it.");
+    const n = { products: 0, plans: 0, updated: 0 };
+    await db.transaction(async (tx) => {
+      const cats = new Map((await tx.select().from(categories)).map((c) => [c.name.toLowerCase(), c.id]));
+      let place = cats.size;
+      for (const slug of new Set(rows.map((r) => r.slug))) {
+        const mine = rows.filter((r) => r.slug === slug);
+        const pick = <K extends keyof (typeof mine)[number]>(k: K) => mine.find((r) => r[k] !== undefined)?.[k];
+        const cat = pick("category");
+        if (cat && !cats.has(cat.toLowerCase())) { const [c] = await tx.insert(categories).values({ name: cat, slug: slugify(cat), sort: place++ }); cats.set(cat.toLowerCase(), c.insertId); }
+        const values = Object.fromEntries(Object.entries({ categoryId: cat && cats.get(cat.toLowerCase()), tagline: pick("summary"), access: pick("access"), deliveryTime: pick("delivery_time"), activationPrompt: pick("ask_buyer"), accent: pick("colour"), description: pick("about"), howTo: pick("how_to"), important: pick("important"), supplierNote: pick("supplier_note"), status: pick("status") }).filter(([, v]) => v !== undefined)) as Partial<typeof products.$inferInsert>;
+        const [old] = await tx.select().from(products).where(eq(products.slug, slug)).limit(1);
+        const type = pick("type");
+        if (old && type && type !== old.type) throw new UserError(`Row ${mine[0]!.line}: ${old.name} is already sold as "${old.type}". Its type cannot change here.`);
+        if (!old && values.status === "active" && type === "file") throw new UserError(`Row ${mine[0]!.line}: import downloads as draft, then add their files.`);
+        let id = old?.id;
+        if (old) await tx.update(products).set({ ...values, updatedAt: new Date() }).where(eq(products.id, old.id));
+        else { const [p] = await tx.insert(products).values({ description: "", ...values, slug, name: mine[0]!.product, type: type ?? "manual", status: values.status ?? "draft" }); id = p.insertId; n.products++; }
+        const plans = await tx.select().from(variants).where(eq(variants.productId, id!));
+        for (const r of mine) {
+          const have = plans.find((v) => v.name.toLowerCase() === r.plan.toLowerCase());
+          const plan = Object.fromEntries(Object.entries({ pricePaise: r.price, comparePaise: r.official_price, costPaise: r.supplier_cost, durationDays: r.days, warrantyDays: r.warranty_days, maxPerOrder: r.most_per_order }).filter(([, v]) => v !== undefined)) as { pricePaise: number };
+          if (have) { await tx.update(variants).set(plan).where(eq(variants.id, have.id)); n.updated++; }
+          else { await tx.insert(variants).values({ ...plan, productId: id!, name: r.plan, sort: plans.length + mine.indexOf(r) }); n.plans++; }
+        }
+      }
+    });
+    await audit(me, "products.import", `${n.products} new products, ${n.plans} new plans, ${n.updated} plans updated`);
+    revalidatePath("/", "layout");
+    return done(`Imported. ${n.products} new products, ${n.plans} new plans and ${n.updated} updated plans.`);
+  });
+}
+
 const NOT_READY: Record<ProductType, string> = { file: "Add at least one plan and one file before you publish.", key: "Add at least one plan before you publish.", manual: "Add at least one plan before you publish.", membership: "Add at least one plan before you publish." };
 async function ready(id: number, type: ProductType) {
   const [v] = await db.select({ n: count() }).from(variants).where(and(eq(variants.productId, id), eq(variants.active, true)));
@@ -339,6 +385,25 @@ export async function moderateReview(_: FormState, fd: FormData) {
   });
 }
 
+/** Starts a conversation about an order, for example to ask for a code the brand sent to the customer. */
+export async function messageBuyer(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff();
+    const f = parse(z.object({ number: z.string().max(20), body: z.string().trim().min(5, "Write a message.").max(5000) }), fd);
+    if (f.bad) return f.bad;
+    const [o] = await db.select({ id: orders.id, number: orders.number, userId: orders.userId, email: orders.email, name: orders.billingName }).from(orders).where(eq(orders.number, f.data.number)).limit(1);
+    if (!o) return fail("Order not found.");
+    const number = `T-${randomCode(6)}`, now = new Date();
+    const [t] = await db.insert(tickets).values({ number, userId: o.userId, name: o.name, email: o.email, orderId: o.id, category: "delivery", subject: `About your order ${o.number}`, status: "answered", createdAt: now, updatedAt: now });
+    await db.insert(ticketMessages).values({ ticketId: t.insertId, userId: me.id, isStaff: true, body: f.data.body });
+    await queueEmail({ to: o.email, subject: `We need something for order ${o.number}`, heading: "We have a question about your order", lines: ["Open the conversation to read it and reply."], cta: { label: "Read and reply", path: `/account/support/${number}` } });
+    await audit(me, "ticket.start", `${number} on ${o.number}`);
+    after(() => flushEmails());
+    revalidatePath(`/admin/orders/${o.number}`);
+    return done("Sent. The customer has an email, and you will see the reply under Support.");
+  });
+}
+
 export async function answerTicket(_: FormState, fd: FormData) {
   return guard(async () => {
     const me = await requireStaff();
@@ -393,10 +458,11 @@ export async function saveFaq(_: FormState, fd: FormData) {
 const optEmail = z.union([z.literal(""), zEmail], "Enter a valid email address.");
 const text = (max: number) => z.string().trim().max(max);
 const RULES = {
-  storeName: text(60).min(2, "Enter a store name."), tagline: text(160), announcement: text(200), legalName: text(160), address: text(400), jurisdiction: text(120), supportEmail: optEmail, supportPhone: text(30), whatsapp: text(30), supportHours: text(120), grievanceOfficer: text(120), adminAlertEmail: optEmail,
+  storeName: text(60).min(2, "Enter a store name."), tagline: text(160), announcement: text(200), heroTitle: text(80).min(3, "Write a short headline."), heroText: text(240), udyam: text(30).toUpperCase().refine((s) => !s || /^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/.test(s), "Enter it like UDYAM-MH-12-0123456."), community: text(200).refine((s) => !s || /^https:\/\/[^\s"<>]+$/.test(s), "Paste the full https:// link."), legalName: text(160), address: text(400), jurisdiction: text(120), supportEmail: optEmail, supportPhone: text(30), whatsapp: text(30), supportHours: text(120), grievanceOfficer: text(120), adminAlertEmail: optEmail,
   gstin: text(15).toUpperCase().refine((s) => !s || GSTIN_RE.test(s), "Enter a valid 15-character GSTIN."), gstRate: z.coerce.number().int().min(0).max(40), sellerState: z.enum(["", ...INDIAN_STATES] as [string, ...string[]]), invoicePrefix: text(10).regex(/^[A-Za-z0-9-]{1,10}$/, "Use letters, numbers and dashes."),
   razorpayEnabled: zCheck.default(false), upiEnabled: zCheck.default(false), upiId: text(80).refine((s) => !s || /^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(s), "Enter a UPI ID like name@bank."), upiName: text(80),
   referralEnabled: zCheck.default(false), referralDiscountPercent: z.coerce.number().int().min(0).max(90), referralRewardPaise: zRupees, referralMinOrderPaise: zRupees,
+  comboPercent: z.coerce.number().int().min(0).max(50), comboMin: z.coerce.number().int().min(2).max(10),
   lowStockThreshold: z.coerce.number().int().min(0).max(1000), refundWindowDays: z.coerce.number().int().min(1).max(60), refundProcessDays: z.coerce.number().int().min(1).max(30), requireAdmin2fa: zCheck.default(false),
 } satisfies Record<keyof Settings, z.ZodType>;
 

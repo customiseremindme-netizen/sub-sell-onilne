@@ -5,7 +5,7 @@ import { APP_URL } from "@/lib/env";
 import { getSettings } from "@/lib/settings";
 import "./globals.css";
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: [{ media: "(prefers-color-scheme: light)", color: "#f5f2fa" }, { media: "(prefers-color-scheme: dark)", color: "#150c22" }] };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#130b1e" };
 
 export async function generateMetadata(): Promise<Metadata> {
   const s = await getSettings();
@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const theme = (await cookies()).get("theme")?.value;
   return (
-    <html lang="en-IN" data-theme={theme === "light" || theme === "dark" ? theme : undefined} suppressHydrationWarning>
+    <html lang="en-IN" data-theme={theme === "light" ? "light" : "dark"} suppressHydrationWarning>
       <body className="font-sans">{children}</body>
     </html>
   );

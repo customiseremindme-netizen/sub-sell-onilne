@@ -1,18 +1,20 @@
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
+import Link from "next/link";
 import { createTicket } from "@/actions/support";
 import { ActionForm, Field, Submit } from "@/components/ActionForm";
+import { TicketTopic } from "@/components/TicketTopic";
 import { Honeypot } from "@/components/ui";
-import { db, orders } from "@/db";
+import { db, orders, tickets } from "@/db";
 import { getUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
-import { TICKET_CATEGORIES } from "@/lib/tickets";
 
 export const metadata: Metadata = { title: "Contact us", alternates: { canonical: "/support" } };
 
 export default async function Support({ searchParams }: { searchParams: Promise<{ order?: string; topic?: string }> }) {
   const [s, u, q] = await Promise.all([getSettings(), getUser(), searchParams]);
   const mine = u ? await db.select({ number: orders.number }).from(orders).where(eq(orders.userId, u.id)).orderBy(desc(orders.id)).limit(20) : [];
+  const past = u ? await db.select({ number: tickets.number, subject: tickets.subject, status: tickets.status }).from(tickets).where(eq(tickets.userId, u.id)).orderBy(desc(tickets.id)).limit(3) : [];
   return (
     <div className="wrap grid gap-10 pt-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16 lg:pt-14">
       <div>
@@ -23,13 +25,13 @@ export default async function Support({ searchParams }: { searchParams: Promise<
             <div key={k}><dt className="font-semibold">{k}</dt><dd className="text-muted">{k === "Email" ? <a className="link" href={`mailto:${v}`}>{v}</a> : k === "WhatsApp" ? <a className="link" rel="noopener" href={`https://wa.me/${v.replace(/\D/g, "")}`}>{v}</a> : k === "Phone" ? <a className="link" href={`tel:${v.replace(/[^\d+]/g, "")}`}>{v}</a> : v}</dd></div>
           ))}
         </dl>
+        {past.length > 0 && <section className="card mt-8 p-5"><h2 className="mb-2 text-xl">Your earlier messages</h2><ul className="grid gap-2">{past.map((t) => <li key={t.number}><Link href={`/account/support/${t.number}`} className="link">{t.subject}</Link><span className="text-muted">, {t.status === "closed" ? "closed" : "open"}</span></li>)}</ul></section>}
       </div>
       <ActionForm action={createTicket} resetOnOk className="card grid gap-4 self-start p-5 sm:p-7">
         <Honeypot />
         {!u && <div className="grid gap-4 sm:grid-cols-2"><Field name="name" label="Your name" autoComplete="name" /><Field name="email" label="Email" type="email" autoComplete="email" /></div>}
-        <Field name="category" label="What is this about?" as="select" defaultValue={q.topic && q.topic in TICKET_CATEGORIES ? q.topic : ""}><option value="" disabled>Choose a topic</option>{Object.entries(TICKET_CATEGORIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Field>
+        <TicketTopic topic={q.topic} />
         {mine.length > 0 && <Field name="order" label="Order (optional)" as="select" defaultValue={mine.some((m) => m.number === q.order) ? q.order : ""}><option value="">Not about an order</option>{mine.map((m) => <option key={m.number}>{m.number}</option>)}</Field>}
-        <Field name="subject" label="Subject" maxLength={150} />
         <Field name="body" label="What happened?" as="textarea" maxLength={5000} hint="Please do not include passwords or card numbers." />
         <Submit className="btn btn-gold !min-h-12 justify-self-start px-8">Send message</Submit>
       </ActionForm>
