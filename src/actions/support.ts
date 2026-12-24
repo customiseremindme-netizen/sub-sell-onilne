@@ -33,7 +33,7 @@ export async function createTicket(_: FormState, fd: FormData) {
     const now = new Date();
     const [{ insertId }] = await db.insert(tickets).values({ number, userId: u?.id, name, email, orderId, category: f.data.category, subject: f.data.subject, createdAt: now, updatedAt: now });
     await db.insert(ticketMessages).values({ ticketId: insertId, userId: u?.id, body: f.data.body });
-    await alertAdmin(`New support request ${number}`, [`${name}: ${f.data.subject}`], `/admin/tickets/${number}`);
+    await alertAdmin(`New support request ${number}`, [`${name}: ${f.data.subject}`], `/admin/tickets/${number}`, undefined, { push: "A customer wrote to you. Open it to read and reply." });
     await queueEmail({ to: email, subject: `We have your message (${number})`, heading: "We have your message", lines: [`Your reference is ${number}. We reply by email${u ? " and in your account" : ""}.`], cta: u ? { label: "View the conversation", path: `/account/support/${number}` } : undefined });
     after(() => flushEmails());
     if (u) redirect(`/account/support/${number}`);
@@ -52,7 +52,7 @@ export async function replyTicket(_: FormState, fd: FormData) {
     if (!(await rateLimit(`reply:${u.id}`, 20, 3600))) return fail(TOO_MANY);
     await db.insert(ticketMessages).values({ ticketId: t.id, userId: u.id, body: f.data.body });
     await db.update(tickets).set({ status: "open", updatedAt: new Date() }).where(eq(tickets.id, t.id));
-    await alertAdmin(`Reply on ${t.number}`, [`${u.name} replied: ${t.subject}`], `/admin/tickets/${t.number}`);
+    await alertAdmin(`Reply on ${t.number}`, [`${u.name} replied: ${t.subject}`], `/admin/tickets/${t.number}`, undefined, { push: "The customer replied. Open it to read and answer." });
     after(() => flushEmails());
     revalidatePath(`/account/support/${t.number}`);
     return done("Sent.");

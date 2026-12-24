@@ -1,7 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
-import { db, emails, grants, jobRuns, orders, pool, products, rateLimits, sessions, tokens, users, variants } from "@/db";
-import { razorpayReady } from "./env";
-import { addDays, day } from "./format";
+import { db, emails, grants, jobRuns, orderItems, orders, pool, products, rateLimits, sessions, tokens, users, variants } from "@/db";
+import { razorpay } from "./connect";
+import { addDays, DAY, day } from "./format";
 import { alertAdmin, flushEmails, queueEmail } from "./mail";
 import { cancelOrder, markPaid, retryAwaitingStock, stockFor } from "./orders";
 import { fetchRzpOrderPayments } from "./razorpay";
@@ -11,13 +11,18 @@ import { getSettings } from "./settings";
 /** Finds payments whose browser callback and webhook both went missing, then closes stale orders. */
 async function reconcileOrders() {
   let recovered = 0, expired = 0;
+  const { ready } = await razorpay();
   const open = await db.select().from(orders).where(and(eq(orders.status, "pending"), lt(orders.createdAt, new Date(Date.now() - 3 * 60_000)))).limit(100);
   for (const o of open) {
-    if (o.provider === "razorpay" && o.providerOrderId && razorpayReady()) {
+    if (o.provider === "razorpay" && o.providerOrderId && ready) {
       try {
         const paid = (await fetchRzpOrderPayments(o.providerOrderId)).find((p) => p.status === "captured");
         if (paid) { await markPaid(o.id, { provider: "razorpay", paymentId: paid.id, amountPaise: paid.amount }); recovered++; continue; }
-      } catch (e) { console.error("reconcile", o.number, e); continue; } // gateway unreachable: never expire blind
+      } catch (e) {
+        console.error("reconcile", o.number, e);
+        // Razorpay unreachable: do not close it blind. After two days the order belongs to old keys and never will answer.
+        if (Date.now() - o.expiresAt.getTime() < 2 * DAY) continue;
+      }
     }
     if (o.expiresAt < new Date() && (await cancelOrder(o.id, ["pending"]))) expired++;
   }
@@ -56,6 +61,21 @@ async function renewals() {
   return { reminded, ended };
 }
 
+/** Product pages promise activation within a day, and the delivery policy offers a refund after two. Warn before each. */
+async function lateOrders() {
+  const HOUR = 3600_000, now = Date.now();
+  const rows = await db.select({ id: orders.id, number: orders.number, paidAt: orders.paidAt, name: orderItems.productName }).from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
+    .where(and(eq(orderItems.fulfilment, "awaiting_manual"), lte(orders.paidAt, new Date(now - 20 * HOUR)))).orderBy(orders.paidAt).limit(100);
+  let warned = 0;
+  for (const [id, r] of new Map(rows.map((x) => [x.id, x]))) {
+    const last = now - r.paidAt!.getTime() >= 44 * HOUR;
+    if (!(await rateLimit(`late:${last ? 44 : 20}:${id}`, 1, 30 * 86_400))) continue;
+    await alertAdmin(last ? `${r.number} has waited almost 2 days` : `${r.number} is still waiting`, [last ? `${r.name} was paid 44 hours ago. After 48 hours the customer can ask for a full refund.` : `${r.name} was paid 20 hours ago. Please deliver it today.`], `/admin/orders/${r.number}`);
+    warned++;
+  }
+  return warned;
+}
+
 async function lowStock() {
   const s = await getSettings();
   const rows = await db.select({ v: variants, p: products }).from(variants).innerJoin(products, eq(products.id, variants.productId))
@@ -91,6 +111,7 @@ export async function runJobs() {
     await step("Orders", async () => { const r = await reconcileOrders(); return [r.recovered && `${r.recovered} payments recovered`, r.expired && `${r.expired} unpaid orders closed`].filter(Boolean).join(", "); });
     await step("Deliveries", async () => { const n = await retryAwaitingStock(); return n ? `${n} waiting deliveries completed` : ""; });
     await step("Renewals", async () => { const r = await renewals(); return [r.reminded && `${r.reminded} renewal reminders`, r.ended && `${r.ended} subscriptions ended`].filter(Boolean).join(", "); });
+    await step("Late orders", async () => { const n = await lateOrders(); return n ? `${n} late orders reported` : ""; });
     await step("Stock", async () => { const n = await lowStock(); return n ? `low stock alert for ${n} plans` : ""; });
     await step("Email", async () => { const r = await flushEmails(50); return [r.sent && `${r.sent} emails sent`, r.failed && `${r.failed} emails failed`].filter(Boolean).join(", "); });
     await step("Clean-up", async () => { await cleanUp(); return ""; });

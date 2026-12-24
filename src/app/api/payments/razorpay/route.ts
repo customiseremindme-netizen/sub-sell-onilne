@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const user = await getUser();
   if (!user || !(await sameOrigin())) return Response.json({ ok: false }, { status: 403 });
   const b = Body.safeParse(await req.json().catch(() => null));
-  if (!b.success || !validCheckoutSignature(b.data.razorpay_order_id, b.data.razorpay_payment_id, b.data.razorpay_signature)) {
+  if (!b.success || !(await validCheckoutSignature(b.data.razorpay_order_id, b.data.razorpay_payment_id, b.data.razorpay_signature))) {
     return Response.json({ ok: false }, { status: 400 });
   }
   const [o] = await db.select().from(orders).where(and(eq(orders.providerOrderId, b.data.razorpay_order_id), eq(orders.userId, user.id))).limit(1);

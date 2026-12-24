@@ -1,12 +1,14 @@
 "use server";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { db, sessions, tokens, users } from "@/db";
-import { audit, clientIp, endSession, getPendingMfa, getUser, issueToken, safeNext, signOutEverywhere, startSession } from "@/lib/auth";
-import { checkTotp, decrypt, hashPassword, newToken, randomCode, sha256, verifyPassword } from "@/lib/crypto";
+import { audit, clientIp, currentSessionId, endSession, getPendingMfa, getUser, issueToken, linkHash, safeNext, signOutEverywhere, startSession } from "@/lib/auth";
+import { moveEmail, spendCode } from "@/lib/confirm";
+import { emailWorks } from "@/lib/connect";
+import { hashPassword, newToken, randomCode, sha256, verifyPassword } from "@/lib/crypto";
 import { fail, done, guard, parse, zEmail, zName, zPassword, zCheck, type FormState } from "@/lib/form";
 import { flushEmails, queueEmail } from "@/lib/mail";
 import { rateLimit, TOO_MANY } from "@/lib/ratelimit";
@@ -80,14 +82,8 @@ export async function verifyMfa(_: FormState, fd: FormData) {
     if (!(await rateLimit(`mfa:${u.id}`, 6, 900))) { await endSession(); return fail(TOO_MANY); }
     const code = String(fd.get("code") || "").replace(/[\s-]/g, "").toUpperCase();
     let ok = false;
-    if (/^\d{6}$/.test(code)) {
-      const step = checkTotp(decrypt(u.totpSecretEnc!), code, u.totpLastStep);
-      if (step !== null) {
-        // The condition makes each code single-use even if two requests arrive together.
-        const [r] = (await db.execute(sql`UPDATE users SET totp_last_step = ${step} WHERE id = ${u.id} AND (totp_last_step IS NULL OR totp_last_step < ${step})`)) as unknown as [{ affectedRows: number }];
-        ok = r.affectedRows === 1;
-      }
-    } else if (/^[A-Z0-9]{10}$/.test(code)) {
+    if (/^\d{6}$/.test(code)) ok = await spendCode(u, code);
+    else if (/^[A-Z0-9]{10}$/.test(code)) {
       ok = await db.transaction(async (tx) => {
         const [row] = await tx.select({ c: users.recoveryCodes }).from(users).where(eq(users.id, u.id)).for("update");
         const list: string[] = JSON.parse(row?.c || "[]");
@@ -134,10 +130,11 @@ export async function resetPassword(_: FormState, fd: FormData) {
     const f = parse(z.object({ token: z.string().min(20).max(100), password: zPassword }), fd);
     if (f.bad) return f.bad;
     if (!(await rateLimit(`reset-use:${await clientIp()}`, 40, 3600))) return fail(TOO_MANY);
-    const [t] = await db.select().from(tokens).where(and(eq(tokens.tokenHash, sha256(f.data.token)), eq(tokens.type, "reset"), gt(tokens.expiresAt, new Date()))).limit(1);
+    const [t] = await db.select().from(tokens).where(and(inArray(tokens.tokenHash, [linkHash(f.data.token), linkHash(f.data.token, "staff")]), eq(tokens.type, "reset"), gt(tokens.expiresAt, new Date()))).limit(1);
     if (!t) return fail("This link has expired or was already used. Please ask for a new one.");
+    const emailed = t.tokenHash === linkHash(f.data.token);
     await db.delete(tokens).where(eq(tokens.id, t.id));
-    await db.update(users).set({ passwordHash: await hashPassword(f.data.password), hasPassword: true, failedLogins: 0, lockedUntil: null, emailVerifiedAt: sql`coalesce(email_verified_at, UTC_TIMESTAMP())` }).where(eq(users.id, t.userId));
+    await db.update(users).set({ passwordHash: await hashPassword(f.data.password), hasPassword: true, failedLogins: 0, lockedUntil: null, ...(emailed ? { emailVerifiedAt: sql`coalesce(email_verified_at, UTC_TIMESTAMP())` } : {}) }).where(eq(users.id, t.userId));
     await signOutEverywhere(t.userId);
     const [u] = await db.select().from(users).where(eq(users.id, t.userId));
     await audit(u!, "password.reset");
@@ -152,6 +149,7 @@ export async function resendVerification(_: FormState) {
     const u = await getUser();
     if (!u) redirect("/login");
     if (u.emailVerifiedAt) return done("Your email is already confirmed.");
+    if (!(await emailWorks())) return fail("We cannot send email yet. Please contact us instead.");
     if (!(await rateLimit(`verify:${u.id}`, 3, 3600))) return fail(TOO_MANY);
     await sendVerification(u);
     return done(`We sent a new link to ${u.email}.`);
@@ -160,9 +158,17 @@ export async function resendVerification(_: FormState) {
 
 export async function confirmEmail(_: FormState, fd: FormData) {
   return guard(async () => {
-    const [t] = await db.select().from(tokens).where(and(eq(tokens.tokenHash, sha256(String(fd.get("token") || ""))), eq(tokens.type, "verify"), gt(tokens.expiresAt, new Date()))).limit(1);
+    const to = String(fd.get("to") || "").toLowerCase();
+    const [t] = await db.select().from(tokens).where(and(eq(tokens.tokenHash, linkHash(String(fd.get("token") || ""), to)), eq(tokens.type, to ? "email" : "verify"), gt(tokens.expiresAt, new Date()))).limit(1);
     if (!t) return fail("This link has expired. Sign in and ask for a new one from your account page.");
     await db.delete(tokens).where(eq(tokens.id, t.id));
+    if (to) {
+      const [u] = await db.select().from(users).where(and(eq(users.id, t.userId), eq(users.status, "active"))).limit(1);
+      if (!u || !(await moveEmail(u, to, true))) return fail("Another account uses this email address now, so nothing was changed.");
+      await signOutEverywhere(u.id, await currentSessionId());
+      after(() => flushEmails());
+      return done(`Done. Sign in with ${to} from now on.`);
+    }
     await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, t.userId));
     return done("Your email address is confirmed.");
   });

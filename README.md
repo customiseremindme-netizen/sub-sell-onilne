@@ -26,6 +26,8 @@ Every plan says how it arrives, how long that takes, what the buyer has to give,
 - `supplier_cost` and `supplier_note` are private. Customers never see them, and staff see the note but not the cost. Keep files that contain them out of Git.
 - `official_price` is shown crossed out. Use it only for what the brand charges today for the same plan.
 
+Links shared on WhatsApp and social media show the plan's card, name and price. A new price makes a new picture.
+
 Each order shows your supplier note, so whoever delivers it knows where to buy the plan. **Message the customer** on the same page asks for a one-time code when a brand sends one.
 
 Settings also hold the home page headline, a combo offer (off at first) and refer and earn. If an offer would sell a plan below its cost, Settings says which one.
@@ -58,12 +60,24 @@ On `localhost`, checkout offers a **Test payment**, so you can try the whole jou
 
 ### Payments
 
-- **Razorpay** (UPI, cards, net banking, wallets): set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`. In Razorpay, add the webhook `https://YOUR-DOMAIN/api/webhooks/razorpay` with the events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and `refund.failed`. Try it with Razorpay's test keys first.
-- **UPI QR**: turn it on in Settings with your UPI ID. Customers enter the payment reference and you approve each order by hand after checking your bank.
+Both are set up in **Admin > Settings > Payments**. Changing them needs your password.
+
+- **Razorpay** (UPI, cards, net banking, wallets): paste the key ID and key secret. The shop checks them with Razorpay, saves them encrypted and shows the webhook address, secret and events to copy into Razorpay. With Razorpay's test keys only staff can pay, because its test cards are public.
+- **UPI by hand**: enter your UPI ID. Customers pay in their UPI app and enter the reference, and you approve each order after checking your bank.
+
+Until one of them works, the cart and checkout say that the shop is not taking payments yet and offer WhatsApp or the contact form instead.
+
+`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` on the server work too. Keys saved in the admin area come first.
 
 ### Email
 
-Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM`, then use **Admin > Activity > Emails > Send me a test email**. Without SMTP nothing is sent, password resets included.
+Connect a mailbox in **Admin > Settings > Email**. The shop sends a test message first and saves the details, encrypted, only if that works. The `SMTP_` variables on the server work too.
+
+Without a mailbox nothing is sent, password resets included, and no page promises an email. You can still help a customer who cannot sign in: **Admin > Customers > their name > Make a password link** gives you a link to send them on WhatsApp.
+
+### Order alerts on your phone
+
+**Admin > Overview > Alerts on this device** sends a notification for every new order, payment to check, customer message and low stock. On an iPhone, add the admin to the Home Screen first (Share > Add to Home Screen) and turn alerts on there. Alerts need no other service or account.
 
 ### Automation
 
@@ -93,6 +107,8 @@ Back up three things: the database, the `STORAGE_DIR` folder and `ENCRYPTION_KEY
 - Licence keys, delivery notes and 2-step secrets are encrypted with AES-256-GCM.
 - Payment notices must carry a valid signature and the exact amount. Reporting the same payment twice delivers once.
 - Files are private and ownership is checked on every download. Uploaded pictures are re-encoded.
+- Payment keys and the mailbox password are encrypted, never shown again, and need the administrator's password to change. The other administrators are alerted.
+- "Find your order" needs the order number and the mobile number, shows only the progress, and is rate limited.
 - Strict Content Security Policy with nonces, HSTS, clickjacking protection and same-origin checks.
 - Staff see orders, stock, support and reviews. Only administrators see customers, supplier costs, money settings and exports. Every admin action is logged.
 

@@ -9,7 +9,7 @@ type Event = { event: string; payload?: { payment?: { entity: RzpPayment & { amo
 
 export async function POST(req: Request) {
   const raw = await req.text();
-  if (raw.length > 200_000 || !validWebhookSignature(raw, req.headers.get("x-razorpay-signature") || "")) return new Response("Bad signature", { status: 400 });
+  if (raw.length > 200_000 || !(await validWebhookSignature(raw, req.headers.get("x-razorpay-signature") || ""))) return new Response("Bad signature", { status: 400 });
   const evt = JSON.parse(raw) as Event;
   const eventId = (req.headers.get("x-razorpay-event-id") || "").slice(0, 80);
   if (eventId) {

@@ -14,6 +14,7 @@ export function proxy(request: NextRequest) {
     "font-src 'self'",
     `connect-src 'self' ${RZP} https://lumberjack.razorpay.com`,
     `frame-src ${RZP}`,
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     `form-action 'self' https://api.razorpay.com`,
@@ -37,5 +38,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [{ source: "/((?!api|_next/static|_next/image|media|icon.svg|robots.txt|sitemap.xml).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
+  matcher: [{ source: "/((?!api|_next/static|_next/image|media|icons/|share/|icon.svg|apple-icon|sw.js|admin.webmanifest|robots.txt|sitemap.xml).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
 };

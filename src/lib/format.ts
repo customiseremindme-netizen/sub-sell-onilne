@@ -6,6 +6,9 @@ export const rupees = (paise: number) =>
 const TZ = "Asia/Kolkata";
 export const day = (d: Date | null | undefined) =>
   d ? new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: TZ }).format(d) : "–";
+/** How long something has waited: "25 min", "3 h", "2 days". */
+export const waited = (d: Date) => { const m = Math.max(0, Math.floor((Date.now() - d.getTime()) / 60_000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} days`; };
+export const hoursSince = (d: Date) => (Date.now() - d.getTime()) / 3600_000;
 export const dayTime = (d: Date | null | undefined) =>
   d ? new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ }).format(d) : "–";
 
@@ -52,3 +55,11 @@ export const percentOff = (v: { pricePaise: number; comparePaise: number | null 
 export const wantsNumber = (p: { access?: string | null; activationPrompt?: string | null }) => p.access === "number" || /\bmobile number\b/i.test(p.activationPrompt ?? "");
 /** The checkout question, with the product's name in front unless the question already says it. */
 export const askLabel = (p: { name: string; activationPrompt?: string | null }) => (p.activationPrompt!.toLowerCase().includes(p.name.split(/[ ,]/)[0]!.toLowerCase()) ? p.activationPrompt! : `${p.name}: ${p.activationPrompt}`);
+
+/** "Chrome on Android", from what the browser says about itself. */
+export const deviceName = (ua: string | null) => {
+  const s = ua || "";
+  const b = /Edg\//.test(s) ? "Edge" : /OPR\//.test(s) ? "Opera" : /Chrome\//.test(s) ? "Chrome" : /Firefox\//.test(s) ? "Firefox" : /Safari\//.test(s) ? "Safari" : "Browser";
+  const o = /Android/.test(s) ? "Android" : /iPhone|iPad/.test(s) ? "iPhone or iPad" : /Windows/.test(s) ? "Windows" : /Mac OS/.test(s) ? "Mac" : /Linux/.test(s) ? "Linux" : "unknown device";
+  return `${b} on ${o}`;
+};

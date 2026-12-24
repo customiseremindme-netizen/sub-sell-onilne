@@ -13,4 +13,7 @@ export async function rateLimit(key: string, max: number, windowSec: number) {
   return Number(rows[0]?.n ?? 1) <= max;
 }
 
+/** Forgets what was counted, after proof that the right person is there. */
+export const clearLimit = (key: string) => db.execute(sql`DELETE FROM rate_limits WHERE \`key\` = ${key.slice(0, 190)}`);
+
 export const TOO_MANY = "Too many attempts. Please wait a few minutes and try again.";

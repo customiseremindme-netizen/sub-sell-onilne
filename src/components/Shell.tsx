@@ -10,7 +10,7 @@ import { NavLink } from "./NavLink";
 import { SearchBox, SearchButton } from "./SearchBox";
 import { ThemeToggle } from "./ThemeToggle";
 
-export const whatsappLink = (s: Settings) => (s.whatsapp ? `https://wa.me/${s.whatsapp.replace(/\D/g, "").replace(/^(?=\d{10}$)/, "91")}` : "");
+export const whatsappLink = (s: Settings, text = "") => (s.whatsapp ? `https://wa.me/${s.whatsapp.replace(/\D/g, "").replace(/^(?=\d{10}$)/, "91")}${text && `?text=${encodeURIComponent(text)}`}` : "");
 
 export async function Shell({ children }: { children: ReactNode }) {
   const [s, user, cart, cats] = await Promise.all([getSettings(), getUser(), readCart(), listCategories()]);
@@ -41,9 +41,9 @@ export async function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main id="main" className="flex-1">{children}</main>
-      <Footer cats={cats} chat={chat} />
+      <Footer cats={cats} chat={chat} orders={user ? "/account/orders" : "/track"} />
       <nav aria-label="Quick links" className="no-print fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-        {([["/", "Home", <House key="i" size={21} />, true], ["/shop", "Browse", <LayoutGrid key="i" size={21} />], ["/cart", "Cart", <span key="i" className="relative"><ShoppingBag size={21} />{badge}</span>], ["/account/orders", "Orders", <Receipt key="i" size={21} />], ["/support", "Support", <LifeBuoy key="i" size={21} />]] as [string, string, ReactNode, boolean?][]).map(([h, l, i, exact]) => (
+        {([["/", "Home", <House key="i" size={21} />, true], ["/shop", "Browse", <LayoutGrid key="i" size={21} />], ["/cart", "Cart", <span key="i" className="relative"><ShoppingBag size={21} />{badge}</span>], [user ? "/account/orders" : "/track", "Orders", <Receipt key="i" size={21} />], ["/support", "Support", <LifeBuoy key="i" size={21} />]] as [string, string, ReactNode, boolean?][]).map(([h, l, i, exact]) => (
           <NavLink key={h} href={h} exact={exact} className="flex h-[4.1rem] flex-col items-center justify-center gap-0.5 text-[.9rem] font-medium text-muted" active="!text-brand">{i}{l}</NavLink>
         ))}
       </nav>
@@ -51,7 +51,7 @@ export async function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-async function Footer({ cats, chat }: { cats: { slug: string; name: string }[]; chat: string }) {
+async function Footer({ cats, chat, orders }: { cats: { slug: string; name: string }[]; chat: string; orders: string }) {
   const s = await getSettings();
   const col = (title: string, links: [string, string][]) => (
     <div><h2 className="mb-3 text-base">{title}</h2><ul className="grid gap-2">{links.map(([h, l]) => <li key={h}><Link href={h} className="text-muted hover:text-ink hover:underline">{l}</Link></li>)}</ul></div>
@@ -71,7 +71,7 @@ async function Footer({ cats, chat }: { cats: { slug: string; name: string }[]; 
           </address>
         </div>
         {col("Browse", [["/shop", "All plans"], ...cats.slice(0, 6).map((c) => [c.slug === "memberships" ? "/membership" : `/shop?category=${c.slug}`, c.name] as [string, string])])}
-        {col("Help", [["/help", "Questions and answers"], ["/support", "Contact us"], ["/support?topic=delivery", "Product not working"], ["/account/orders", "My orders"], ["/account/refer", "Refer a friend"]])}
+        {col("Help", [["/help", "Questions and answers"], ["/support", "Contact us"], ["/support?topic=delivery", "Product not working"], [orders, "Find my order"], ["/account/refer", "Refer a friend"]])}
         {col("Company", [["/legal/about", "About us"], ["/legal/delivery", "Delivery"], ["/legal/refunds", "Refunds"], ["/legal/terms", "Terms"], ["/legal/privacy", "Privacy"], ["/legal/copyright", "Copyright complaints"]])}
       </div>
       <div className="wrap grid gap-1 border-t border-line py-5 text-muted">

@@ -5,9 +5,11 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { db, grants, orderItems, orders, reviews, sessions, tokens, users } from "@/db";
-import { audit, clientIp, currentSessionId, endSession, requireUser, signOutEverywhere } from "@/lib/auth";
-import { checkTotp, decrypt, encrypt, hashPassword, newTotpSecret, randomCode, sha256, verifyPassword } from "@/lib/crypto";
-import { done, fail, guard, parse, zId, zName, zPassword, zPhone, type FormState } from "@/lib/form";
+import { audit, clientIp, currentSessionId, endSession, issueToken, requireUser, signOutEverywhere } from "@/lib/auth";
+import { confirmPassword, moveEmail, spendCode } from "@/lib/confirm";
+import { smtp } from "@/lib/connect";
+import { checkTotp, decrypt, encrypt, hashPassword, newTotpSecret, randomCode, sha256 } from "@/lib/crypto";
+import { done, fail, guard, parse, zEmail, zId, zName, zPassword, zPhone, type FormState } from "@/lib/form";
 import { flushEmails, queueEmail } from "@/lib/mail";
 import { itemKeys } from "@/lib/orders";
 import { rateLimit, TOO_MANY } from "@/lib/ratelimit";
@@ -20,6 +22,32 @@ export async function updateProfile(_: FormState, fd: FormData) {
     await db.update(users).set(f.data).where(eq(users.id, u.id));
     revalidatePath("/account", "layout");
     return done();
+  });
+}
+
+/** The new address has to prove itself with a link. Only the owner of a shop that cannot send email yet may skip that. */
+export async function changeEmail(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const u = await requireUser("/account/profile"), wrong = (email: string) => fail("Please check the highlighted fields.", { email });
+    const f = parse(z.object({ email: zEmail }), fd);
+    if (f.bad) return f.bad;
+    const { email } = f.data;
+    if (email === u.email) return wrong("This is already your email address.");
+    const bad = await confirmPassword(u, fd);
+    if (bad) return bad;
+    const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+    if (taken) return wrong("Another account uses this email address.");
+    if (!(await smtp()).ready) {
+      if (u.role !== "admin") return fail("We cannot send a link to the new address right now. Please contact support to change it.");
+      if (u.totpEnabledAt && !(await spendCode(u, fd.get("code")))) return fail("Please check the highlighted fields.", { code: "That code did not work. Enter the newest code from your app." });
+      if (!(await moveEmail(u, email, false))) return wrong("Another account uses this email address.");
+      revalidatePath("/account", "layout");
+      return done(`Changed. Sign in with ${email} from now on.`);
+    }
+    const t = await issueToken(u.id, "email", 60, email);
+    await queueEmail({ to: email, subject: "Confirm your new email address", heading: "Confirm your new email address", lines: ["You asked to sign in with this address from now on. The link works once, for 1 hour. If you did not ask for this, ignore this email."], cta: { label: "Use this address", path: `/verify-email?token=${t}&to=${encodeURIComponent(email)}` } });
+    after(() => flushEmails());
+    return done(`We sent a link to ${email}. Your email changes when you open it.`);
   });
 }
 
@@ -39,18 +67,9 @@ export async function setFirstPassword(_: FormState, fd: FormData) {
   });
 }
 
-/** Sensitive changes ask for the password again, so an unlocked screen is not enough. */
-async function confirmPassword(fd: FormData, field = "current") {
-  const u = await requireUser("/account/security");
-  if (!(await rateLimit(`confirm:${u.id}`, 10, 900))) return { u, bad: fail(TOO_MANY) };
-  if (!u.hasPassword) return { u, bad: fail("Choose a password first, at the top of the Security page.") };
-  if (!(await verifyPassword(String(fd.get(field) || ""), u.passwordHash))) return { u, bad: fail("Please check the highlighted fields.", { [field]: "That is not your current password." }) };
-  return { u, bad: null };
-}
-
 export async function changePassword(_: FormState, fd: FormData) {
   return guard(async () => {
-    const { u, bad } = await confirmPassword(fd);
+    const u = await requireUser("/account/security"), bad = await confirmPassword(u, fd);
     if (bad) return bad;
     const f = parse(z.object({ password: zPassword }), fd);
     if (f.bad) return f.bad;
@@ -66,7 +85,7 @@ export async function changePassword(_: FormState, fd: FormData) {
 
 export async function startTotp(_: FormState, fd: FormData) {
   return guard(async () => {
-    const { u, bad } = await confirmPassword(fd);
+    const u = await requireUser("/account/security"), bad = await confirmPassword(u, fd);
     if (bad) return bad;
     if (u.totpEnabledAt) return fail("2-step sign-in is already on.");
     await db.update(users).set({ totpSecretEnc: encrypt(newTotpSecret()), totpLastStep: null }).where(eq(users.id, u.id));
@@ -94,7 +113,7 @@ export async function confirmTotp(_: FormState, fd: FormData) {
 
 export async function disableTotp(_: FormState, fd: FormData) {
   return guard(async () => {
-    const { u, bad } = await confirmPassword(fd);
+    const u = await requireUser("/account/security"), bad = await confirmPassword(u, fd);
     if (bad) return bad;
     await db.update(users).set({ totpEnabledAt: null, totpSecretEnc: null, recoveryCodes: null, totpLastStep: null }).where(eq(users.id, u.id));
     await audit(u, "2fa.off");
@@ -143,7 +162,7 @@ export async function submitReview(_: FormState, fd: FormData) {
 /** Removes personal data but keeps invoices, which Indian tax law requires sellers to retain. */
 export async function deleteAccount(_: FormState, fd: FormData) {
   return guard(async () => {
-    const { u, bad } = await confirmPassword(fd);
+    const u = await requireUser("/account/security"), bad = await confirmPassword(u, fd);
     if (bad) return bad;
     if (u.role !== "customer") return fail("Staff accounts must be removed by an administrator.");
     const [open] = await db.select({ id: orders.id }).from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))

@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
-import { BadgeCheck, Clock, Hand, PackageCheck, Plus, RefreshCwOff, ShieldCheck, TriangleAlert, Truck } from "lucide-react";
+import { BadgeCheck, Clock, Hand, MessageCircle, PackageCheck, Plus, RefreshCwOff, ShieldCheck, TriangleAlert, Truck } from "lucide-react";
 import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { Art } from "@/components/Art";
 import { Buy } from "@/components/Buy";
 import { Grid } from "@/components/ProductCard";
+import { Share } from "@/components/Share";
+import { whatsappLink } from "@/components/Shell";
 import { Notice, Stars } from "@/components/ui";
 import { getUser } from "@/lib/auth";
 import { getProduct, listProducts, ownedProduct, productReviews } from "@/lib/catalog";
@@ -14,12 +16,14 @@ import { ACCESS_LABEL, accessOf, arrives, day, percentOff } from "@/lib/format";
 import { Markdown } from "@/lib/markdown";
 import { activeMembership } from "@/lib/orders";
 import { getSettings } from "@/lib/settings";
+import { picture } from "@/lib/share";
 
 type P = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: P): Promise<Metadata> {
-  const p = await getProduct((await params).slug);
+  const [p, s] = await Promise.all([getProduct((await params).slug), getSettings()]);
   if (!p) return { title: "Not found" };
-  return { title: p.name, description: p.tagline, alternates: { canonical: `/product/${p.slug}` }, openGraph: { title: p.name, description: p.tagline, images: p.image ? [`/media/${p.image}`] : undefined } };
+  const images = p.variants.length ? [picture(p, s)] : undefined;
+  return { title: p.name, description: p.tagline, alternates: { canonical: `/product/${p.slug}` }, openGraph: { siteName: s.storeName, type: "website", locale: "en_IN", title: p.name, description: p.tagline, url: `/product/${p.slug}`, images }, twitter: { card: "summary_large_image" } };
 }
 const GIVE = { number: "Your mobile number", email: "Your email address", link: "Nothing", code: "Nothing", file: "Nothing", membership: "Nothing" };
 
@@ -55,6 +59,7 @@ export default async function ProductPage({ params }: P) {
     ["What if it stops working?", warranty ? <>{same ? `Every plan has a ${warranty}-day warranty.` : `The warranty depends on the plan. ${perPlan}.`} Open the order, choose “Report a problem”, and we replace it or refund you.</> : <>This one has no warranty after it has worked once. If it does not work the first time, tell us within {s.refundWindowDays} working days and we replace it or refund you.</>],
     ["Can I cancel?", <>Yes, for a full refund, until it is delivered or activated. After that a working plan cannot be returned. The <Link className="link" href="/legal/refunds">refund policy</Link> has the details.</>],
   ];
+  const chat = whatsappLink(s, `Hi, I have a question about ${p.name}: ${APP_URL}/product/${p.slug}`), invite = user && s.referralEnabled ? `?ref=${user.referralCode}` : "";
   const section = (title: string, body: ReactNode) => <section className="mt-10"><h2 className="mb-3 text-[1.65rem]">{title}</h2>{body}</section>;
   return (
     <div className="wrap pt-5 lg:pt-9">
@@ -68,6 +73,11 @@ export default async function ProductPage({ params }: P) {
           {reviews.length > 0 && <p className="mt-2 flex items-center gap-2"><Stars n={avg} /><a href="#reviews" className="link">{avg.toFixed(1)} from {reviews.length} {reviews.length === 1 ? "review" : "reviews"}</a></p>}
           {(owned || member) && <div className="mt-4"><Notice tone="good">{owned ? <>You have this{owned.endsAt ? <> until {day(owned.endsAt)}. Buying again adds time after that date</> : ""}. </> : <>This is included in your membership. </>}<Link href="/account/library" className="font-semibold underline">Open it</Link></Notice></div>}
           <div className="card mt-5 p-4 shadow-card sm:p-5"><Buy variants={p.variants} type={p.type} today={Date.now()} /></div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {chat ? <a href={chat} target="_blank" rel="noopener" className="btn btn-line btn-sm"><MessageCircle size={17} />Ask on WhatsApp</a> : <Link href="/support?topic=other" className="btn btn-line btn-sm"><MessageCircle size={17} />Ask a question</Link>}
+            <Share url={`${APP_URL}/product/${p.slug}${invite}`} title={p.name} text={`${p.name} on ${s.storeName}`} />
+            {invite && <span className="text-[.95rem] text-muted">Your invite code is in the link.</span>}
+          </div>
           {p.important && <p className="mt-3 flex gap-2.5 px-1 text-muted"><TriangleAlert size={20} className="mt-0.5 shrink-0 text-warn" /><span>This plan has limits. <a href="#important" className="link">Read them before you buy</a></span></p>}
           {p.variants.some((v) => percentOff(v)) && <p className="mt-3 px-1 text-[.95rem] text-muted">Crossed-out prices are what the brand itself charges in India for the same plan. They can change.</p>}
         </div>

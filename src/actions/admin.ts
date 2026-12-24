@@ -6,22 +6,23 @@ import { after } from "next/server";
 import { z } from "zod";
 import { ACCENTS } from "@/components/Art";
 import { categories, coupons, creditLedger, db, emails, faqs, grants, licenseKeys, orderItems, orders, pages, productFiles, products, reviews, ticketMessages, tickets, users, variants, type ProductType } from "@/db";
-import { audit, requireStaff, signOutEverywhere } from "@/lib/auth";
+import { audit, issueToken, requireStaff, signOutEverywhere } from "@/lib/auth";
 import { clearWanted } from "@/lib/catalog";
 import { blindIndex, encrypt, randomCode } from "@/lib/crypto";
+import { UNFINISHED } from "@/lib/delivery";
+import { APP_URL } from "@/lib/env";
 import { done, fail, guard, parse, zCheck, zDateOpt, zEmail, zId, zIntOpt, zName, zOpt, zRupees, zRupeesOpt, type FormState } from "@/lib/form";
 import { addDays, day, INDIAN_STATES, rupees, slugify } from "@/lib/format";
 import { runJobs } from "@/lib/jobs";
 import { flushEmails, queueEmail } from "@/lib/mail";
 import { cancelOrder, creditBalance, deliverManual, markPaid, refundOrder, replaceKey, retryAwaitingStock, UserError } from "@/lib/orders";
 import { GSTIN_RE } from "@/lib/pricing";
-import { razorpayReady, SMTP } from "@/lib/env";
+import { duplicate, moveEmail } from "@/lib/confirm";
+import { emailWorks, razorpay, smtp } from "@/lib/connect";
 import { refundRzp } from "@/lib/razorpay";
-import { saveSettings, SETTING_DEFAULTS, type Settings } from "@/lib/settings";
+import { getSettings, saveSettings, type Settings } from "@/lib/settings";
 import { readSheet } from "@/lib/sheet";
 import { deleteStored, saveImage } from "@/lib/storage";
-
-const duplicate = (e: unknown) => JSON.stringify([(e as { code?: string }).code, (e as { cause?: { code?: string } }).cause?.code]).includes("ER_DUP_ENTRY");
 
 // ---- Orders -------------------------------------------------------------------------------------
 
@@ -67,13 +68,13 @@ export async function rejectOrder(_: FormState, fd: FormData) {
 export async function deliverItem(_: FormState, fd: FormData) {
   return guard(async () => {
     const me = await requireStaff();
-    const f = parse(z.object({ itemId: zId, note: z.string().trim().min(3, "Add the details the customer needs.").max(5000) }), fd);
+    const f = parse(z.object({ itemId: zId, note: z.string().trim().min(3, "Add the details the customer needs.").max(5000).refine((s) => !UNFINISHED.test(s), "Replace the line in capitals with the real link or code first.") }), fd);
     if (f.bad) return f.bad;
     await deliverManual(f.data.itemId, f.data.note);
     await audit(me, "item.deliver", `Item ${f.data.itemId}`);
     after(() => flushEmails());
     revalidatePath("/admin", "layout");
-    return done("Delivered. The customer has been emailed.");
+    return done((await emailWorks()) ? "Delivered. The customer has been emailed." : "Delivered. It shows in the customer's order now. Email is not connected, so tell them on WhatsApp or by phone.");
   });
 }
 
@@ -97,7 +98,7 @@ export async function refund(_: FormState, fd: FormData) {
     const o = await order(fd);
     if (!o) return fail("Order not found.");
     const money = f.data.money ?? 0;
-    if (money && o.provider === "razorpay" && !razorpayReady()) return fail("Razorpay is not connected, so this cannot be refunded from here.");
+    if (money && o.provider === "razorpay" && !(await razorpay()).ready) return fail("Razorpay is not connected, so this cannot be refunded from here.");
     await refundOrder(o.id, { money, credit: f.data.credit ?? 0, revoke: f.data.revoke, send: async (x) => { if (money && x.provider === "razorpay") await refundRzp(x.providerPaymentId!, money, `${x.number}-${x.refundedPaise + money}`); } });
     await audit(me, "order.refund", `${o.number}: ${rupees(money)} money, ${rupees(f.data.credit ?? 0)} credit${f.data.revoke ? ", access ended" : ""}`);
     after(() => flushEmails());
@@ -334,14 +335,20 @@ export async function updateCustomer(_: FormState, fd: FormData) {
       await db.update(users).set({ totpEnabledAt: null, totpSecretEnc: null, recoveryCodes: null, totpLastStep: null }).where(eq(users.id, u.id));
       await signOutEverywhere(u.id);
       await queueEmail({ to: u.email, subject: "2-step sign-in was reset", heading: "2-step sign-in was reset", lines: ["Our team turned it off at your request. If you did not ask for this, contact us now."], cta: { label: "Contact support", path: "/support" } });
+    } else if (what === "link") {
+      if (u.role !== "customer" || u.status !== "active") return fail("Only for customers whose account is open.");
+      // Bound to "staff", so using it does not count as proof that the email address works.
+      const t = await issueToken(u.id, "reset", 24 * 60, "staff");
+      await audit(me, "customer.link", u.email);
+      return done("Works once, for 24 hours.", { url: `${APP_URL}/reset-password?token=${t}` });
     } else if (what === "email") {
       const f = parse(z.object({ email: zEmail, name: zName }), fd);
       if (f.bad) return f.bad;
-      try { await db.update(users).set({ email: f.data.email, name: f.data.name, ...(f.data.email !== u.email ? { emailVerifiedAt: null } : {}) }).where(eq(users.id, u.id)); } catch (e) { if (duplicate(e)) return fail("Please check the highlighted fields.", { email: "Another account uses this email." }); throw e; }
       if (f.data.email !== u.email) {
+        if (!(await moveEmail(u, f.data.email, false, "Our team changed it at your request."))) return fail("Please check the highlighted fields.", { email: "Another account uses this email." });
         await signOutEverywhere(u.id);
-        await queueEmail({ to: u.email, subject: "Your sign-in email was changed", heading: "Your sign-in email was changed", lines: ["Our team changed it at your request. If you did not ask for this, contact us now."], cta: { label: "Contact support", path: "/support" } });
       }
+      await db.update(users).set({ name: f.data.name }).where(eq(users.id, u.id));
     } else if (what === "credit") {
       const f = parse(z.object({ amount: z.string().trim().regex(/^-?\d{1,6}(\.\d{1,2})?$/, "Enter an amount like 100 or -50."), reason: z.string().trim().min(3, "Say why.").max(180) }), fd);
       if (f.bad) return f.bad;
@@ -427,7 +434,7 @@ export async function messageBuyer(_: FormState, fd: FormData) {
     await audit(me, "ticket.start", `${number} on ${o.number}`);
     after(() => flushEmails());
     revalidatePath(`/admin/orders/${o.number}`);
-    return done("Sent. The customer has an email, and you will see the reply under Support.");
+    return done((await emailWorks()) ? "Sent. The customer has an email, and you will see the reply under Support." : "Sent. The customer sees it on their order page. Email is not connected, so also tell them on WhatsApp.");
   });
 }
 
@@ -448,7 +455,7 @@ export async function answerTicket(_: FormState, fd: FormData) {
     await audit(me, close ? "ticket.close" : "ticket.reply", t.number);
     after(() => flushEmails());
     revalidatePath("/admin/tickets", "layout");
-    return done(close ? "Closed." : "Reply sent.");
+    return done(close ? "Closed." : t.userId || (await emailWorks()) ? "Reply sent." : `Saved here, but not sent, because email is not connected. Write to ${t.email} from your own mailbox.`);
   });
 }
 
@@ -487,23 +494,23 @@ const text = (max: number) => z.string().trim().max(max);
 const RULES = {
   storeName: text(60).min(2, "Enter a store name."), tagline: text(160), announcement: text(200), heroTitle: text(80).min(3, "Write a short headline."), heroText: text(240), udyam: text(30).toUpperCase().refine((s) => !s || /^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/.test(s), "Enter it like UDYAM-MH-12-0123456."), community: text(200).refine((s) => !s || /^https:\/\/[^\s"<>]+$/.test(s), "Paste the full https:// link."), legalName: text(160), address: text(400), jurisdiction: text(120), supportEmail: optEmail, supportPhone: text(30), whatsapp: text(30), supportHours: text(120), grievanceOfficer: text(120), adminAlertEmail: optEmail,
   gstin: text(15).toUpperCase().refine((s) => !s || GSTIN_RE.test(s), "Enter a valid 15-character GSTIN."), gstRate: z.coerce.number().int().min(0).max(40), sellerState: z.enum(["", ...INDIAN_STATES] as [string, ...string[]]), invoicePrefix: text(10).regex(/^[A-Za-z0-9-]{1,10}$/, "Use letters, numbers and dashes."),
-  razorpayEnabled: zCheck.default(false), upiEnabled: zCheck.default(false), upiId: text(80).refine((s) => !s || /^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(s), "Enter a UPI ID like name@bank."), upiName: text(80),
+  razorpayEnabled: zCheck.default(false),
   referralEnabled: zCheck.default(false), referralDiscountPercent: z.coerce.number().int().min(0).max(90), referralRewardPaise: zRupees, referralMinOrderPaise: zRupees,
   comboPercent: z.coerce.number().int().min(0).max(50), comboMin: z.coerce.number().int().min(2).max(10),
   lowStockThreshold: z.coerce.number().int().min(0).max(1000), refundWindowDays: z.coerce.number().int().min(1).max(60), refundProcessDays: z.coerce.number().int().min(1).max(30), requireAdmin2fa: zCheck.default(false),
-} satisfies Record<keyof Settings, z.ZodType>;
+} satisfies Record<Exclude<keyof Settings, UpiKey>, z.ZodType>;
+/** Where the money goes. Only saveUpi() changes these, because it asks for the password. */
+type UpiKey = "upiEnabled" | "upiId" | "upiName";
 
 export async function updateSettings(_: FormState, fd: FormData) {
   return guard(async () => {
     const me = await requireStaff("admin");
     // Each section of the settings page lists the fields it contains, so unticked boxes are saved as off.
-    const keys = String(fd.get("$keys")).split(",").filter((k): k is keyof Settings => k in SETTING_DEFAULTS);
+    const keys = String(fd.get("$keys")).split(",").filter((k): k is keyof typeof RULES => Object.hasOwn(RULES, k));
     const shape = Object.fromEntries(keys.map((k) => [k, RULES[k]]));
     const f = parse(z.object(shape), fd);
     if (f.bad) return f.bad;
-    const patch = f.data as Partial<Settings>;
-    if (patch.upiEnabled && !patch.upiId) return fail("Please check the highlighted fields.", { upiId: "Add your UPI ID to turn this on." });
-    await saveSettings(patch);
+    await saveSettings(f.data as Partial<Settings>);
     await audit(me, "settings.update", keys.join(", "));
     revalidatePath("/", "layout");
     return done();
@@ -513,11 +520,12 @@ export async function updateSettings(_: FormState, fd: FormData) {
 export async function sendTestEmail(_: FormState) {
   return guard(async () => {
     const me = await requireStaff("admin");
-    if (!SMTP.host) return fail("Email is not connected. Add the SMTP settings to your server first.");
-    await queueEmail({ to: me.email, subject: "Test email", heading: "Email is working", lines: ["Your store can send email."] });
+    if (!(await smtp()).ready) return fail("Email is not connected yet. Connect it in Settings.");
+    const s = await getSettings(), to = s.adminAlertEmail || s.supportEmail || me.email;
+    await queueEmail({ to, subject: "Test email", heading: "Email is working", lines: ["Your store can send email."] });
     const r = await flushEmails();
     revalidatePath("/admin/activity");
-    return r.failed ? fail("Some emails could not be sent. See the email log for the reason.") : done(`Sent to ${me.email}.`);
+    return r.failed ? fail("Some emails could not be sent. The list below says why.") : done(`Sent to ${to}.`);
   });
 }
 

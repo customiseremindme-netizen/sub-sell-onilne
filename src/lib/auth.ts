@@ -96,10 +96,13 @@ export async function sameOrigin() {
   return (await headers()).get("origin") === new URL(APP_URL).origin;
 }
 
+/** What is stored for a link. `bind` ties it to one value, such as a new email address, so neither can be swapped. */
+export const linkHash = (token: string, bind = "") => sha256(bind ? `${token}|${bind}` : token);
+
 /** One live link of each kind per person: a new one replaces the old. */
-export async function issueToken(userId: number, type: "verify" | "reset", minutes: number) {
+export async function issueToken(userId: number, type: "verify" | "reset" | "email", minutes: number, bind = "") {
   await db.delete(tokens).where(and(eq(tokens.userId, userId), eq(tokens.type, type)));
   const t = newToken();
-  await db.insert(tokens).values({ userId, type, tokenHash: sha256(t), expiresAt: new Date(Date.now() + minutes * 60_000) });
+  await db.insert(tokens).values({ userId, type, tokenHash: linkHash(t, bind), expiresAt: new Date(Date.now() + minutes * 60_000) });
   return t;
 }

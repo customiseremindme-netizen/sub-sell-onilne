@@ -5,7 +5,7 @@ import {
 } from "@/db";
 import { decrypt, encrypt, randomCode } from "./crypto";
 import { addDays, day, rupees } from "./format";
-import { alertAdmin, queueEmail } from "./mail";
+import { alertAdmin, queueEmail, queuePush } from "./mail";
 import { couponDiscount, totals } from "./pricing";
 import { getSettings } from "./settings";
 
@@ -212,7 +212,9 @@ async function settle(tx: Tx, orderId: number, p: { provider: Provider; paymentI
       ["Paid", rupees(o!.totalPaise)]],
     cta: { label: "Open your order", path: `/account/orders/${o!.number}` },
   }, tx);
-  if (waiting.length) await alertAdmin(`${o!.number} needs delivery`, [`Paid, but not yet delivered: ${waiting.join(", ")}.`], `/admin/orders/${o!.number}`, tx);
+  const page = `/admin/orders/${o!.number}`, paid = rupees(o!.totalPaise);
+  if (waiting.length) await alertAdmin(`${o!.number} needs delivery`, [`Paid, but not yet delivered: ${waiting.join(", ")}.`], page, tx, { push: `${waiting.join(", ")}, ${paid} paid. Please deliver it.` });
+  else await queuePush(`Sold: ${items.map((i) => i.productName).join(", ")}`, `${paid} paid on ${o!.number}. It was delivered by itself.`, page, tx);
 }
 
 // ---- Delivery -----------------------------------------------------------------------------------

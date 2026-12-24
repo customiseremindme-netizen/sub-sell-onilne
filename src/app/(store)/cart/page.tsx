@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 import Link from "@/components/Link";
 import { Art } from "@/components/Art";
+import { NotOpen } from "@/components/NotOpen";
 import { Grid } from "@/components/ProductCard";
 import { Qty } from "@/components/Qty";
+import { whatsappLink } from "@/components/Shell";
 import { Empty, Notice } from "@/components/ui";
 import { getUser } from "@/lib/auth";
 import { guestReferrer, readCart } from "@/lib/cart";
 import { listProducts } from "@/lib/catalog";
 import { ACCESS_LABEL, accessOf, arrives, percentOff, rupees } from "@/lib/format";
 import { quote } from "@/lib/orders";
+import { cartText, payMethods } from "@/lib/pay";
 import { getSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "Cart", robots: { index: false } };
@@ -16,6 +19,7 @@ export const metadata: Metadata = { title: "Cart", robots: { index: false } };
 export default async function Cart() {
   const [user, s] = await Promise.all([getUser(), getSettings()]);
   const q = await quote(await readCart(), user, { referrerId: user ? null : await guestReferrer() });
+  const closed = q.subtotal > q.discount && !(await payMethods(user?.role)).length;
   const inCart = new Set(q.lines.map((l) => l.product.id));
   const short = s.comboPercent > 0 ? s.comboMin - inCart.size : 0;
   const more = (await listProducts({ limit: 12 })).filter((p) => !inCart.has(p.id) && p.type !== "membership" && p.variants.some((v) => v.stock !== 0)).slice(0, 4);
@@ -39,8 +43,9 @@ export default async function Cart() {
             {q.discount > 0 && <p className="flex justify-between gap-3 text-good"><span>{q.discountLabel}</span><span className="num">−{rupees(q.discount)}</span></p>}
             {q.saved + q.discount > 0 && <p className="rounded-xl bg-good-bg px-4 py-2.5 font-semibold text-good">You save {rupees(q.saved + q.discount)} on this order</p>}
             {short > 0 && short < s.comboMin && <p className="rounded-xl bg-tint px-4 py-2.5">Add {short} more different {short === 1 ? "plan" : "plans"} and take {s.comboPercent}% off.</p>}
-            <Link href="/checkout" className="btn btn-gold !min-h-13 text-lg">Go to checkout</Link>
-            <p className="text-muted">Have a discount code{user ? " or store credit" : ""}? Add it on the next page.</p>
+            {closed ? <NotOpen chat={whatsappLink(s, cartText(q.lines))} /> : <>
+              <Link href="/checkout" className="btn btn-gold !min-h-13 text-lg">Go to checkout</Link>
+              <p className="text-muted">Have a discount code{user ? " or store credit" : ""}? Add it on the next page.</p></>}
           </div>
         </div>
       )}

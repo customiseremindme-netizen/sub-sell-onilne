@@ -8,11 +8,12 @@ import { db, orders, products, users, variants } from "@/db";
 import { clientIp, getUser, issueToken, requireUser, startSession } from "@/lib/auth";
 import { guestReferrer, readCart, readCoupon, writeCart, writeCoupon } from "@/lib/cart";
 import { hashPassword, newToken, randomCode } from "@/lib/crypto";
-import { DEMO_PAYMENTS, razorpayReady } from "@/lib/env";
+import { DEMO_PAYMENTS } from "@/lib/env";
 import { fail, done, guard, parse, zCheck, zEmail, zId, zMobile, zName, zPhone, type FormState } from "@/lib/form";
-import { INDIAN_STATES, wantsNumber } from "@/lib/format";
+import { INDIAN_STATES, rupees, wantsNumber } from "@/lib/format";
 import { alertAdmin, flushEmails, queueEmail } from "@/lib/mail";
 import { cancelOrder, markPaid, placeOrder, quote } from "@/lib/orders";
+import { payMethods } from "@/lib/pay";
 import { GSTIN_RE } from "@/lib/pricing";
 import { rateLimit, TOO_MANY } from "@/lib/ratelimit";
 import { createRzpOrder } from "@/lib/razorpay";
@@ -72,8 +73,8 @@ export async function checkout(_: FormState, fd: FormData) {
       terms: zCheck.default(false).refine(Boolean, "Please accept the terms to place your order."), expectedTotal: z.coerce.number().int().min(0),
     }), fd);
     if (f.bad) return f.bad;
-    const allowed = { razorpay: s.razorpayEnabled && razorpayReady(), upi: s.upiEnabled && Boolean(s.upiId), demo: DEMO_PAYMENTS, credit: f.data.expectedTotal === 0 };
-    if (!allowed[f.data.provider]) return fail("That payment method is not available. Please choose another.");
+    const { provider } = f.data;
+    if (provider === "credit" ? f.data.expectedTotal !== 0 : !(await payMethods(user?.role)).some((m) => m.id === provider)) return fail("That payment method is not available. Please choose another.");
     const cart = await readCart();
     const activation: Record<number, string> = {}, wrong: Record<string, string> = {};
     for (const [k, v] of fd.entries()) { const m = /^activation-(\d+)$/.exec(k); if (m && typeof v === "string") activation[Number(m[1])] = v; }
@@ -137,7 +138,7 @@ export async function submitUtr(_: FormState, fd: FormData) {
     const [used] = await db.select({ id: orders.id }).from(orders).where(eq(orders.utr, utr)).limit(1);
     if (used) return fail("Please check the highlighted fields.", { utr: "This reference was already used on another order." });
     await db.update(orders).set({ utr, status: "review" }).where(and(eq(orders.id, o.id), eq(orders.status, "pending")));
-    await alertAdmin(`Confirm UPI payment for ${o.number}`, [`${o.billingName} says they paid by UPI, reference ${utr}. Check your bank statement before you approve it.`], `/admin/orders/${o.number}`);
+    await alertAdmin(`Confirm UPI payment for ${o.number}`, [`${o.billingName} says they paid by UPI, reference ${utr}. Check your bank statement before you approve it.`], `/admin/orders/${o.number}`, undefined, { push: `A customer says they paid ${rupees(o.totalPaise)} by UPI. Check your bank, then approve the order.` });
     after(() => flushEmails());
     redirect(`/account/orders/${o.number}`);
   });

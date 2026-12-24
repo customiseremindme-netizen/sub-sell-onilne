@@ -6,6 +6,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
     const el = document.documentElement;
     const next = el.dataset.theme === "dark" ? "light" : "dark";
     el.dataset.theme = next;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(el).getPropertyValue("--page").trim());
     document.cookie = `theme=${next}; path=/; max-age=31536000; samesite=lax`;
   };
   return (

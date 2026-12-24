@@ -12,7 +12,7 @@ import { db, orderItems, orders, reviews, tickets } from "@/db";
 import { requireStaff } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 
-export const metadata: Metadata = { title: { default: "Admin", template: "%s | Admin" }, robots: { index: false } };
+export const metadata: Metadata = { title: { default: "Admin", template: "%s | Admin" }, robots: { index: false }, manifest: "/admin.webmanifest", appleWebApp: { capable: true, title: "Shop admin", statusBarStyle: "black-translucent" } };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const me = await requireStaff();

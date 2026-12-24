@@ -6,14 +6,17 @@ import { desc, eq } from "drizzle-orm";
 import { applyCoupon, checkout } from "@/actions/shop";
 import { ActionForm, Check, Field, Submit } from "@/components/ActionForm";
 import { CreditToggle, NumberField } from "@/components/CheckoutBits";
+import { NotOpen } from "@/components/NotOpen";
+import { whatsappLink } from "@/components/Shell";
 import { Notice } from "@/components/ui";
 import { db, orders } from "@/db";
 import { getUser } from "@/lib/auth";
 import { guestReferrer, readCart, readCoupon } from "@/lib/cart";
-import { DEMO_PAYMENTS, razorpayReady } from "@/lib/env";
+import { emailWorks } from "@/lib/connect";
 import { askLabel, INDIAN_STATES, rupees, wantsNumber } from "@/lib/format";
 import { Markdown } from "@/lib/markdown";
 import { quote } from "@/lib/orders";
+import { cartText, payMethods } from "@/lib/pay";
 import { getSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "Checkout", robots: { index: false } };
@@ -30,11 +33,8 @@ export default async function Checkout({ searchParams }: { searchParams: Promise
   const view = q.couponError ? await quote(cart, user, { useCredit, referrerId }) : q;
   const [last] = user && s.gstin ? await db.select({ state: orders.billingState, gstin: orders.billingGstin }).from(orders).where(eq(orders.userId, user.id)).orderBy(desc(orders.id)).limit(1) : [];
   const asks = view.lines.filter((l) => l.product.type === "manual" && l.product.activationPrompt), warnings = view.lines.filter((l) => l.product.important);
-  const methods = [
-    ...(s.razorpayEnabled && razorpayReady() ? [["razorpay", "UPI, cards, net banking, wallets", "Paid securely through Razorpay. Delivery is automatic."]] : []),
-    ...(s.upiEnabled && s.upiId ? [["upi", "Scan a UPI QR code", "Pay from any UPI app and enter the reference. We confirm it by hand, so delivery takes longer."]] : []),
-    ...(DEMO_PAYMENTS ? [["demo", "Test payment", "Only visible on a test site. No money moves."]] : []),
-  ] as [string, string, string][];
+  const [methods, mail] = await Promise.all([payMethods(user?.role), emailWorks()]);
+  const closed = view.total > 0 && !methods.length;
   const row = "flex justify-between gap-4";
   return (
     <div className="wrap pt-8 lg:pt-12">
@@ -61,16 +61,16 @@ export default async function Checkout({ searchParams }: { searchParams: Promise
           </dl>
         </section>
 
-        <ActionForm action={checkout} className="grid gap-6 lg:order-1">
+        {closed ? <section className="card order-first grid gap-4 p-5 lg:order-1"><NotOpen chat={whatsappLink(s, cartText(view.lines))} /><Link href="/shop" className="link justify-self-start">Keep browsing</Link></section> : <ActionForm action={checkout} className="grid gap-6 lg:order-1">
           <input type="hidden" name="expectedTotal" value={view.total} />
           {useCredit && <input type="hidden" name="useCredit" value="on" />}
           <section className="card grid gap-4 p-5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4"><h2 className="text-xl">Your details</h2>{!user && <p className="text-muted">Bought here before? <Link href="/login?next=/checkout" className="link">Sign in</Link></p>}</div>
-            {user && <p className="text-muted">Order updates go to <strong className="text-ink">{user.email}</strong></p>}
+            {user && <p className="text-muted">{mail ? "Order updates go to" : "This order goes in the account of"} <strong className="text-ink">{user.email}</strong></p>}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field name="name" label="Full name" defaultValue={user?.name} autoComplete="name" required />
               <Field name="phone" label={user ? "Mobile number (optional)" : "Mobile number"} type="tel" inputMode="tel" defaultValue={user?.phone ?? ""} autoComplete="tel" required={!user} />
-              {!user && <Field name="email" label="Email" type="email" autoComplete="email" required wrap="sm:col-span-2" hint="We send your order here. We never send your codes by email." />}
+              {!user && <Field name="email" label="Email" type="email" autoComplete="email" required wrap="sm:col-span-2" hint={mail ? "We send your order here. We never send your codes by email." : "Your order is kept under this email, so you can open it again later."} />}
               {s.gstin && <><Field name="state" label="State" as="select" defaultValue={last?.state ?? ""} autoComplete="address-level1"><option value="" disabled>Choose your state</option>{INDIAN_STATES.map((x) => <option key={x}>{x}</option>)}</Field>
               <Field name="gstin" label="GSTIN (only for businesses)" defaultValue={last?.gstin ?? ""} maxLength={15} autoComplete="off" /></>}
             </div>
@@ -83,12 +83,12 @@ export default async function Checkout({ searchParams }: { searchParams: Promise
           {warnings.length > 0 && <section className="grid gap-2 rounded-[1.125rem] bg-warn-bg p-5"><h2 className="flex items-center gap-2 text-xl text-warn"><TriangleAlert size={21} />Read before you pay</h2>{warnings.map((l) => <details key={l.variant.id} open={warnings.length === 1}><summary className="font-semibold underline underline-offset-4">{l.product.name}</summary><div className="pt-2"><Markdown text={l.product.important!} /></div></details>)}</section>}
           {view.total > 0 ? (
             <fieldset className="card p-5"><legend className="sr-only">Payment method</legend><h2 className="mb-3 text-xl">How would you like to pay?</h2>
-              {methods.length === 0 ? <Notice tone="warn">Payments are not set up yet, so orders cannot be placed. Please check back soon.</Notice> : <div className="grid gap-2">{methods.map(([v, t, d], i) => <label key={v} className="flex cursor-pointer items-start gap-3 rounded-xl border-2 border-line px-4 py-3 has-[:checked]:border-brand has-[:checked]:bg-tint"><input type="radio" name="provider" value={v} defaultChecked={i === 0} className="mt-1.5 size-4.5 accent-[var(--brand)]" /><span><strong>{t}</strong><span className="block text-muted">{d}</span></span></label>)}</div>}
+              <div className="grid gap-2">{methods.map((m, i) => <label key={m.id} className="flex cursor-pointer items-start gap-3 rounded-xl border-2 border-line px-4 py-3 has-[:checked]:border-brand has-[:checked]:bg-tint"><input type="radio" name="provider" value={m.id} defaultChecked={i === 0} className="mt-1.5 size-4.5 accent-[var(--brand)]" /><span><strong>{m.title}</strong><span className="block text-muted">{m.text}</span></span></label>)}</div>
             </fieldset>
           ) : <input type="hidden" name="provider" value="credit" />}
           <Check name="terms">I agree to the <Link href="/legal/terms" target="_blank" className="link">terms</Link> and <Link href="/legal/refunds" target="_blank" className="link">refund policy</Link>, and I want digital items delivered straight away.</Check>
-          <Submit disabled={view.total > 0 && !methods.length} className="btn btn-gold !min-h-13 text-lg" busy="Placing your order…"><Lock size={18} />{view.total ? `Continue to pay ${rupees(view.total)}` : "Place order"}</Submit>
-        </ActionForm>
+          <Submit className="btn btn-gold !min-h-13 text-lg" busy="Placing your order…"><Lock size={18} />{view.total ? `Continue to pay ${rupees(view.total)}` : "Place order"}</Submit>
+        </ActionForm>}
       </div>
     </div>
   );

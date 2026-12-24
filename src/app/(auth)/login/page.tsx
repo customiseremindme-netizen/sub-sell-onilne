@@ -21,7 +21,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
         <Field name="email" label="Email" type="email" autoComplete="username" required autoFocus />
         <Field name="password" label="Password" type="password" autoComplete="current-password" required />
         <Submit className="btn btn-gold !min-h-12 text-lg" busy="Signing in…">Sign in</Submit>
-        <Link className="link justify-self-start" href="/forgot-password">Forgot your password?</Link>
+        <p className="flex flex-wrap justify-between gap-x-4 gap-y-1"><Link className="link" href="/forgot-password">Forgot your password?</Link><Link className="link" href="/track">Find an order</Link></p>
       </ActionForm>
     </AuthCard>
   );

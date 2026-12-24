@@ -53,7 +53,7 @@ export const sessions = mysqlTable("sessions", {
 export const tokens = mysqlTable("tokens", {
   id: id(),
   userId: int("user_id").notNull(),
-  type: varchar("type", { length: 16 }).$type<"verify" | "reset">().notNull(),
+  type: varchar("type", { length: 16 }).$type<"verify" | "reset" | "email">().notNull(),
   tokenHash: varchar("token_hash", { length: 64 }).notNull(),
   expiresAt: datetime("expires_at").notNull(),
   createdAt: now(),

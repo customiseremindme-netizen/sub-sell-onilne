@@ -10,12 +10,12 @@ export const DEMO_PAYMENTS = process.env.DEMO_PAYMENTS === "true" && (!isProd ||
 
 export const STORAGE_DIR = path.resolve(/* turbopackIgnore: true */ process.env.STORAGE_DIR || "./storage");
 
+/** Used only when nothing is connected in the admin area. Read them through lib/connect.ts. */
 export const RAZORPAY = {
   keyId: process.env.RAZORPAY_KEY_ID || "",
   keySecret: process.env.RAZORPAY_KEY_SECRET || "",
   webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
 };
-export const razorpayReady = () => Boolean(RAZORPAY.keyId && RAZORPAY.keySecret);
 
 export const SMTP = {
   host: process.env.SMTP_HOST || "",

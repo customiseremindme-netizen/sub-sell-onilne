@@ -26,17 +26,16 @@ const GLYPHS: Record<string, ReactNode> = {
 };
 const BY_CATEGORY: [RegExp, string][] = [[/music|audio/, "music"], [/ott|stream|video|film|^subscriptions/, "play"], [/sport|game|gaming/, "sport"], [/ai\b|productiv/, "ai"], [/design|photo/, "design"], [/learn|course|book/, "learn"], [/vpn|cloud|secur/, "shield"], [/gift/, "gift"], [/health/, "health"], [/business|office/, "work"]];
 const BY_TYPE: Record<ProductType, string> = { file: "files", key: "key", manual: "play", membership: "rings" };
-export const Glyph = ({ type, cat, className = "" }: { type: ProductType; cat?: string | null; className?: string }) => (
-  <svg viewBox="0 0 100 100" className={className} aria-hidden>{GLYPHS[(cat && BY_CATEGORY.find(([re]) => re.test(cat))?.[1]) || BY_TYPE[type]]}</svg>
-);
+export const shapeOf = (type: ProductType, cat?: string | null) => GLYPHS[(cat && BY_CATEGORY.find(([re]) => re.test(cat))?.[1]) || BY_TYPE[type]];
+export const Glyph = ({ type, cat, className = "" }: { type: ProductType; cat?: string | null; className?: string }) => <svg viewBox="0 0 100 100" className={className} aria-hidden>{shapeOf(type, cat)}</svg>;
 
-/** Breaks a name over up to three lines and picks the largest type that fits, in hundredths of the card's width. */
-export function fitName(name: string, max = 19) {
+/** Breaks a name over up to three lines and picks the largest type that fits, in hundredths of the card's width. `tall` is the height it may take. */
+export function fitName(name: string, max = 19, tall = 39) {
   const words = name.split(/\s+/).filter(Boolean);
   let best = { lines: [name], size: 0 };
   const cut = (from: number, left: number): string[][] => left === 1 ? [[words.slice(from).join(" ")]] : Array.from({ length: words.length - from - left + 1 }, (_, i) => cut(from + i + 1, left - 1).map((r) => [words.slice(from, from + i + 1).join(" "), ...r])).flat();
   for (let n = 1; n <= Math.min(3, words.length); n++) for (const lines of cut(0, n)) {
-    const size = Math.min(max, 84 / (0.545 * Math.max(...lines.map((l) => l.length))), 39 / n);
+    const size = Math.min(max, 84 / (0.545 * Math.max(...lines.map((l) => l.length))), tall / n);
     if (size > best.size + 0.01) best = { lines, size };
   }
   return best;

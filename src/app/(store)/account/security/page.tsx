@@ -9,17 +9,10 @@ import { Chip, Notice } from "@/components/ui";
 import { db, sessions } from "@/db";
 import { currentSessionId, requireUser } from "@/lib/auth";
 import { decrypt } from "@/lib/crypto";
-import { dayTime } from "@/lib/format";
+import { dayTime, deviceName } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "Security" };
-const device = (ua: string | null) => {
-  const s = ua || "";
-  const b = /Edg\//.test(s) ? "Edge" : /OPR\//.test(s) ? "Opera" : /Chrome\//.test(s) ? "Chrome" : /Firefox\//.test(s) ? "Firefox" : /Safari\//.test(s) ? "Safari" : "Browser";
-  const o = /Android/.test(s) ? "Android" : /iPhone|iPad/.test(s) ? "iPhone or iPad" : /Windows/.test(s) ? "Windows" : /Mac OS/.test(s) ? "Mac" : /Linux/.test(s) ? "Linux" : "unknown device";
-  return `${b} on ${o}`;
-};
-
 export default async function Security({ searchParams }: { searchParams: Promise<{ setup?: string }> }) {
   const u = await requireUser("/account/security");
   const [me, list, s, q] = await Promise.all([currentSessionId(), db.select().from(sessions).where(eq(sessions.userId, u.id)).orderBy(desc(sessions.lastSeenAt)), getSettings(), searchParams]);
@@ -37,7 +30,7 @@ export default async function Security({ searchParams }: { searchParams: Promise
       </section>
       <section className="card p-5"><h2 className="mb-3 text-xl">Change password</h2><ActionForm action={changePassword} resetOnOk className="grid max-w-sm gap-4"><input type="hidden" name="username" autoComplete="username" value={u.email} readOnly /><Field name="current" label="Current password" type="password" autoComplete="current-password" /><Field name="password" label="New password" type="password" autoComplete="new-password" hint="At least 10 characters." /><Submit className="btn btn-gold justify-self-start">Change password</Submit></ActionForm></section></>}
       <section className="card p-5"><h2 className="mb-1 text-xl">Where you are signed in</h2>
-        <ul className="divide-y divide-line">{list.map((x) => <li key={x.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><span><strong>{device(x.userAgent)}</strong>{x.id === me && <> <Chip tone="good">This device</Chip></>}<span className="block text-muted">Last active {dayTime(x.lastSeenAt)}, from {x.ip}</span></span>{x.id !== me && <ActionForm action={revokeSessions} hideMessage><input type="hidden" name="id" value={x.id} /><Submit className="btn btn-line btn-sm" busy="…">Sign out</Submit></ActionForm>}</li>)}</ul>
+        <ul className="divide-y divide-line">{list.map((x) => <li key={x.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><span><strong>{deviceName(x.userAgent)}</strong>{x.id === me && <> <Chip tone="good">This device</Chip></>}<span className="block text-muted">Last active {dayTime(x.lastSeenAt)}, from {x.ip}</span></span>{x.id !== me && <ActionForm action={revokeSessions} hideMessage><input type="hidden" name="id" value={x.id} /><Submit className="btn btn-line btn-sm" busy="…">Sign out</Submit></ActionForm>}</li>)}</ul>
         {list.length > 1 && <ActionForm action={revokeSessions} className="mt-3"><Submit className="btn btn-line">Sign out everywhere else</Submit></ActionForm>}</section>
     </div>
   );

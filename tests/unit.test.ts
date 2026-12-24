@@ -7,7 +7,11 @@ import { isValidElement, type ReactElement } from "react";
 import { blindIndex, checkTotp, decrypt, encrypt, hashPassword, totpAt, verifyPassword } from "@/lib/crypto";
 import { Markdown } from "@/lib/markdown";
 import { afterOffer, couponDiscount, GSTIN_RE, splitGst, totals } from "@/lib/pricing";
-import { validCheckoutSignature, validWebhookSignature } from "@/lib/razorpay";
+import { signedBy } from "@/lib/razorpay";
+import { cartText } from "@/lib/pay";
+import { picture, pictureText } from "@/lib/share";
+import { orderSteps } from "@/lib/steps";
+import { fitName } from "@/components/Art";
 
 const pct = (value: number, x = {}) => ({ type: "percent" as const, value, minPaise: 0, maxDiscountPaise: null, ...x });
 
@@ -68,11 +72,12 @@ describe("secrets", () => {
   });
   it("accepts only correctly signed payment messages", () => {
     const sign = (k: string, d: string) => createHmac("sha256", k).update(d).digest("hex");
-    expect(validCheckoutSignature("order_1", "pay_1", sign("test-key-secret", "order_1|pay_1"))).toBe(true);
-    expect(validCheckoutSignature("order_1", "pay_2", sign("test-key-secret", "order_1|pay_1"))).toBe(false);
-    expect(validWebhookSignature("{}", sign("test-webhook-secret", "{}"))).toBe(true);
-    expect(validWebhookSignature("{ }", sign("test-webhook-secret", "{}"))).toBe(false);
-    expect(validWebhookSignature("{}", "")).toBe(false);
+    expect(signedBy("test-key-secret", "order_1|pay_1", sign("test-key-secret", "order_1|pay_1"))).toBe(true);
+    expect(signedBy("test-key-secret", "order_1|pay_2", sign("test-key-secret", "order_1|pay_1"))).toBe(false);
+    expect(signedBy("test-webhook-secret", "{}", sign("test-webhook-secret", "{}"))).toBe(true);
+    expect(signedBy("test-webhook-secret", "{ }", sign("test-webhook-secret", "{}"))).toBe(false);
+    expect(signedBy("test-webhook-secret", "{}", "")).toBe(false);
+    expect(signedBy("", "{}", sign("", "{}"))).toBe(false);
   });
 });
 
@@ -136,4 +141,45 @@ describe("search", () => {
   it("finds nothing for what we do not sell", () => { for (const q of ["netflix", "netflix subscription", "youtube premium", "spotify", "canva pro", "", "   ", "?!", "नेटफ्लिक्स"]) expect(names(q), q).toEqual([]); });
   it("says when a plan fits only part of the search", () => { expect(find("netflix and amazon prime", plans)).toMatchObject({ exact: false, hits: [{ name: "Amazon Prime" }] }); expect(find("amazon prime", plans).exact).toBe(true); });
   it("stays quick with a long search and many plans", () => { const many = Array.from({ length: 500 }, (_, i) => ({ ...plans[i % plans.length]!, name: `${plans[i % plans.length]!.name} ${i}` })), t = performance.now(); find("a".repeat(5000) + " sony liv gaana hoichoi", many); find("shemaro prime cricket", many); expect(performance.now() - t).toBeLessThan(400); });
+});
+
+describe("progress of an order", () => {
+  const at = new Date("2026-12-24T06:30:00Z"), paid = { status: "paid" as const, createdAt: at, paidAt: at };
+  const now = (l: ReturnType<typeof orderSteps>) => l.find((s) => s.state === "now");
+  it("shows what the customer is waiting for", () => {
+    expect(now(orderSteps({ status: "review", createdAt: at, paidAt: null, utr: "612345678901" }, []))).toMatchObject({ title: "Checking your payment", text: expect.stringContaining("612345678901") });
+    expect(now(orderSteps({ status: "pending", createdAt: at, paidAt: null }, []))?.title).toBe("Waiting for your bank");
+    expect(now(orderSteps(paid, [{ fulfilment: "awaiting_manual", when: "Within 24 hours" }]))).toMatchObject({ title: "Getting it ready", text: "Usually within 24 hours" });
+  });
+  it("counts what is ready and names a time only when it fits everything that is left", () => {
+    const wait = { fulfilment: "awaiting_manual" as const };
+    expect(now(orderSteps(paid, [{ fulfilment: "delivered" }, { ...wait, when: "Within 2 hours" }]))?.text).toBe("1 of 2 ready, usually within 2 hours");
+    expect(now(orderSteps(paid, [{ ...wait, when: "Within 2 hours" }, { ...wait, when: "Within 24 hours" }]))?.text).toBeUndefined();
+  });
+  it("has nothing to show once all is delivered, refunded or cancelled", () => {
+    expect(orderSteps(paid, [{ fulfilment: "delivered" }])).toEqual([]);
+    expect(orderSteps({ ...paid, status: "refunded" }, [{ fulfilment: "awaiting_manual" }])).toEqual([]);
+    expect(orderSteps({ status: "cancelled", createdAt: at, paidAt: null }, [{ fulfilment: "pending" }])).toEqual([]);
+  });
+});
+
+describe("sharing", () => {
+  const plan = (pricePaise: number, comparePaise: number | null = null) => ({ name: "1 year", pricePaise, comparePaise, durationDays: 365 });
+  const p = { slug: "hoichoi", name: "hoichoi", type: "manual" as const, accent: "indigo", image: null, cat: "streaming", variants: [plan(54900, 99900), plan(34900)] }, s = { storeName: "SubSell" };
+  it("shows the cheapest plan and gets a new address when the price changes", () => {
+    expect(pictureText(p, s)).toMatchObject({ price: "₹349", was: "", from: true, term: "1 year" });
+    expect(pictureText({ ...p, variants: [plan(54900, 99900)] }, s)).toMatchObject({ price: "₹549", was: "₹999", from: false });
+    expect(picture(p, s).url).toMatch(/^\/share\/hoichoi\?v=[0-9a-f]{8}$/);
+    expect(picture({ ...p, variants: [plan(49900)] }, s).url).not.toBe(picture(p, s).url);
+  });
+  it("leaves out signs the picture cannot draw", () => expect(pictureText({ ...p, name: "Prime 🎬 प्राइम  Video" }, s).name).toBe("Prime Video"));
+  it("keeps long names inside the card", () => {
+    for (const name of ["hoichoi", "Amazon Prime Video", "Google One 100 GB", "Thyrocare Basic Package 2 for the whole family", "Supercalifragilisticexpialidocious"]) {
+      const { lines, size } = fitName(name, 17, 26);
+      expect(lines.join(" ")).toBe(name);
+      expect(size * lines.length).toBeLessThanOrEqual(26.01);
+      expect(Math.max(...lines.map((l) => l.length)) * size * 0.545).toBeLessThanOrEqual(84.01);
+    }
+  });
+  it("writes the cart as a message", () => expect(cartText([{ product: { name: "hoichoi" }, variant: { name: "1 year" }, qty: 1 }, { product: { name: "Gaana Plus" }, variant: { name: "1 month" }, qty: 2 }])).toBe("Hi, I would like to order:\n- hoichoi, 1 year\n- Gaana Plus, 1 month (2 of these)"));
 });
