@@ -1,7 +1,9 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, isNotNull, like, or, sql } from "drizzle-orm";
-import { categories, db, grants, orderItems, orders, products, reviews, users, variants } from "@/db";
+import { and, asc, desc, eq, gte, inArray, isNotNull, like, sql } from "drizzle-orm";
+import { categories, counters, db, grants, orderItems, orders, products, reviews, users, variants } from "@/db";
 import { stockFor } from "./orders";
+import { rateLimit } from "./ratelimit";
+import { find, keywords, meaning } from "./search";
 
 export type Card = Awaited<ReturnType<typeof listProducts>>[number];
 
@@ -13,12 +15,10 @@ async function withVariants<T extends { id: number; type: string }>(rows: T[]) {
   return rows.map((r) => ({ ...r, variants: vs.filter((v) => v.productId === r.id).map(({ costPaise: _private, ...v }) => ({ ...v, stock: stock.has(v.id) ? stock.get(v.id)! : null })) }));
 }
 
-export async function listProducts(f: { q?: string; category?: string; type?: string; featured?: boolean; membership?: boolean; sort?: string; limit?: number; ids?: number[] } = {}) {
-  const term = f.q?.trim().slice(0, 60).replace(/[\\%_]/g, "\\$&");
+export async function listProducts(f: { category?: string; type?: string; featured?: boolean; membership?: boolean; sort?: string; limit?: number; ids?: number[] } = {}) {
   const rows = await db.select({ id: products.id, slug: products.slug, name: products.name, tagline: products.tagline, type: products.type, accent: products.accent, image: products.image, inMembership: products.inMembership, featured: products.featured, access: products.access, deliveryTime: products.deliveryTime, asks: products.activationPrompt, category: categories.name, cat: categories.slug })
     .from(products).leftJoin(categories, eq(categories.id, products.categoryId))
     .where(and(eq(products.status, "active"),
-      term ? or(like(products.name, `%${term}%`), like(products.tagline, `%${term}%`), like(categories.name, `%${term}%`)) : undefined,
       f.category ? eq(categories.slug, f.category) : undefined, f.type ? eq(products.type, f.type as "key") : undefined,
       f.featured ? eq(products.featured, true) : undefined, f.membership ? eq(products.inMembership, true) : undefined, f.ids ? inArray(products.id, f.ids.length ? f.ids : [0]) : undefined))
     .orderBy(desc(products.featured), desc(products.createdAt), asc(products.id)).limit(f.limit ?? 200);
@@ -29,6 +29,38 @@ export async function listProducts(f: { q?: string; category?: string; type?: st
   if (f.sort === "name") out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
 }
+
+/** Plans that match a search. Best match first, unless the visitor chose another order. */
+export async function searchProducts(q: string, f: { category?: string; sort?: string } = {}) {
+  const items = await listProducts({ ...f, limit: 1000 });
+  const more = new Map((await db.select({ id: products.id, text: products.description }).from(products).where(eq(products.status, "active"))).map((r) => [r.id, r.text]));
+  const { hits, exact } = find(q, items.map((p) => ({ name: p.name, category: p.category, tagline: p.tagline, more: more.get(p.id), p })));
+  const found = new Set(hits.map((h) => h.p.id));
+  return { exact, items: f.sort ? items.filter((p) => found.has(p.id)) : hits.map((h) => h.p) };
+}
+
+/** What the search box needs to suggest plans without asking the server for every letter. */
+export async function searchIndex() {
+  const items = await listProducts({ limit: 300 });
+  const more = new Map((await db.select({ id: products.id, text: products.description }).from(products).where(eq(products.status, "active"))).map((r) => [r.id, r.text]));
+  return items.map((p) => ({ slug: p.slug, name: p.name, category: p.category, cat: p.cat, type: p.type, accent: p.accent, from: Math.min(...p.variants.map((v) => v.pricePaise)), many: p.variants.length > 1, more: keywords(p.tagline, more.get(p.id)) }));
+}
+export type Suggestion = Awaited<ReturnType<typeof searchIndex>>[number];
+
+// ---- What people look for and do not find -------------------------------------------------------
+// Kept as counters named "want:...". Only the words are stored, never who typed them.
+
+const WANT = "want:";
+export async function noteMissing(q: string, ip: string) {
+  const text = meaning(q).join(" ");
+  if (text.length < 3 || text.length > 35 || /\d{5}/.test(text) || q.includes("@") || !(await rateLimit(`want:${ip}`, 10, 3600))) return;
+  const [r] = await db.select({ n: sql<number>`count(*)` }).from(counters).where(like(counters.name, `${WANT}%`));
+  await db.execute(Number(r!.n) < 500
+    ? sql`INSERT INTO counters (name, value) VALUES (${WANT + text}, 1) ON DUPLICATE KEY UPDATE value = value + 1`
+    : sql`UPDATE counters SET value = value + 1 WHERE name = ${WANT + text}`);
+}
+export const wanted = async (limit = 12) => (await db.select().from(counters).where(like(counters.name, `${WANT}%`)).orderBy(desc(counters.value), asc(counters.name)).limit(limit)).map((r) => ({ text: r.name.slice(WANT.length), n: r.value }));
+export const clearWanted = () => db.delete(counters).where(like(counters.name, `${WANT}%`));
 
 export async function getProduct(slug: string) {
   const [r] = await db.select({ p: products, cat: categories.slug, category: categories.name }).from(products).leftJoin(categories, eq(categories.id, products.categoryId)).where(and(eq(products.slug, slug), eq(products.status, "active"))).limit(1);

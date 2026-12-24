@@ -11,7 +11,7 @@ import { getSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "Contact us", alternates: { canonical: "/support" } };
 
-export default async function Support({ searchParams }: { searchParams: Promise<{ order?: string; topic?: string }> }) {
+export default async function Support({ searchParams }: { searchParams: Promise<{ order?: string; topic?: string; about?: string }> }) {
   const [s, u, q] = await Promise.all([getSettings(), getUser(), searchParams]);
   const mine = u ? await db.select({ number: orders.number }).from(orders).where(eq(orders.userId, u.id)).orderBy(desc(orders.id)).limit(20) : [];
   const past = u ? await db.select({ number: tickets.number, subject: tickets.subject, status: tickets.status }).from(tickets).where(eq(tickets.userId, u.id)).orderBy(desc(tickets.id)).limit(3) : [];
@@ -30,7 +30,7 @@ export default async function Support({ searchParams }: { searchParams: Promise<
       <ActionForm action={createTicket} resetOnOk className="card grid gap-4 self-start p-5 sm:p-7">
         <Honeypot />
         {!u && <div className="grid gap-4 sm:grid-cols-2"><Field name="name" label="Your name" autoComplete="name" /><Field name="email" label="Email" type="email" autoComplete="email" /></div>}
-        <TicketTopic topic={q.topic} />
+        <TicketTopic topic={q.topic} subject={typeof q.about === "string" && q.about ? `Do you sell ${q.about.slice(0, 60)}?` : undefined} />
         {mine.length > 0 && <Field name="order" label="Order (optional)" as="select" defaultValue={mine.some((m) => m.number === q.order) ? q.order : ""}><option value="">Not about an order</option>{mine.map((m) => <option key={m.number}>{m.number}</option>)}</Field>}
         <Field name="body" label="What happened?" as="textarea" maxLength={5000} hint="Please do not include passwords or card numbers." />
         <Submit className="btn btn-gold !min-h-12 justify-self-start px-8">Send message</Submit>

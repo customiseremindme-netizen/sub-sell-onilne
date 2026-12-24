@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ACCENTS } from "@/components/Art";
 import { categories, coupons, creditLedger, db, emails, faqs, grants, licenseKeys, orderItems, orders, pages, productFiles, products, reviews, ticketMessages, tickets, users, variants, type ProductType } from "@/db";
 import { audit, requireStaff, signOutEverywhere } from "@/lib/auth";
+import { clearWanted } from "@/lib/catalog";
 import { blindIndex, encrypt, randomCode } from "@/lib/crypto";
 import { done, fail, guard, parse, zCheck, zDateOpt, zEmail, zId, zIntOpt, zName, zOpt, zRupees, zRupeesOpt, type FormState } from "@/lib/form";
 import { addDays, day, INDIAN_STATES, rupees, slugify } from "@/lib/format";
@@ -150,6 +151,32 @@ export async function saveProduct(_: FormState, fd: FormData) {
     return done();
   });
 }
+
+/** Shows or hides a product from the list, without opening it. */
+export async function setProductStatus(_: FormState, fd: FormData) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    const [p] = await db.select().from(products).where(eq(products.id, Number(fd.get("id")) || 0)).limit(1);
+    if (!p) return fail("Product not found.");
+    const status = fd.get("show") ? "active" : "draft";
+    if (status === "active" && !(await ready(p.id, p.type))) return fail(NOT_READY[p.type]);
+    await db.update(products).set({ status, updatedAt: new Date() }).where(eq(products.id, p.id));
+    await audit(me, status === "active" ? "product.show" : "product.hide", p.name);
+    revalidatePath("/", "layout");
+    return done(status === "active" ? "Now in the shop." : "Hidden.");
+  });
+}
+
+export async function forgetSearches(_: FormState) {
+  return guard(async () => {
+    const me = await requireStaff("admin");
+    await clearWanted();
+    await audit(me, "searches.clear");
+    revalidatePath("/admin/products");
+    return done("List cleared.");
+  });
+}
+
 /** Adds or updates products from a spreadsheet, all or nothing. An empty cell leaves what is already there. */
 export async function importProducts(_: FormState, fd: FormData) {
   return guard(async () => {

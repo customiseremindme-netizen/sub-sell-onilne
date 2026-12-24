@@ -1,12 +1,13 @@
-import { House, LayoutGrid, LifeBuoy, MessageCircle, Receipt, Search, ShoppingBag, UserRound } from "lucide-react";
+import { House, LayoutGrid, LifeBuoy, MessageCircle, Receipt, ShoppingBag, UserRound } from "lucide-react";
 import Link from "@/components/Link";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { getUser } from "@/lib/auth";
 import { readCart } from "@/lib/cart";
 import { listCategories } from "@/lib/catalog";
 import { getSettings, type Settings } from "@/lib/settings";
 import { Logo } from "./Logo";
 import { NavLink } from "./NavLink";
+import { SearchBox, SearchButton } from "./SearchBox";
 import { ThemeToggle } from "./ThemeToggle";
 
 export const whatsappLink = (s: Settings) => (s.whatsapp ? `https://wa.me/${s.whatsapp.replace(/\D/g, "").replace(/^(?=\d{10}$)/, "91")}` : "");
@@ -23,17 +24,14 @@ export async function Shell({ children }: { children: ReactNode }) {
       <header className="no-print sticky top-0 z-40 border-b border-line bg-page/90 backdrop-blur-md">
         <div className="wrap flex h-16 items-center gap-2 lg:gap-3">
           <Logo name={s.storeName} />
-          <form action="/shop" role="search" className="relative mx-3 hidden max-w-xl flex-1 md:block lg:mx-6">
-            <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-            <input name="q" type="search" aria-label="Search plans" placeholder="Search a plan or app" className="field !min-h-11 !rounded-full !py-1 !pl-10" />
-          </form>
+          <Suspense><SearchBox className="mx-3 hidden max-w-xl flex-1 md:block lg:mx-6" inputClass="!rounded-full" /></Suspense>
           <nav aria-label="Main" className="ml-auto hidden items-center lg:flex">
             <NavLink href="/shop" className={item} active="bg-tint">Browse</NavLink>
             {cats.some((c) => c.slug === "memberships") && <NavLink href="/membership" className={item} active="bg-tint">Membership</NavLink>}
             <NavLink href="/help" className={item} active="bg-tint">Help</NavLink>
           </nav>
           <div className="ml-auto flex items-center lg:ml-0">
-            <Link href="/shop#search" aria-label="Search" className={`${icon} md:hidden`}><Search size={20} /></Link>
+            <SearchButton className={`${icon} md:!hidden`} />
             {chat && <a href={chat} target="_blank" rel="noopener" aria-label="Chat on WhatsApp" className={icon}><MessageCircle size={20} /></a>}
             <ThemeToggle />
             <Link href="/cart" aria-label={`Cart, ${n} ${n === 1 ? "item" : "items"}`} className={`${icon} !hidden md:!grid`}><span className="relative"><ShoppingBag size={20} />{badge}</span></Link>

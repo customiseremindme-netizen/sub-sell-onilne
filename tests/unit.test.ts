@@ -1,3 +1,4 @@
+import { find } from "@/lib/search";
 import { zMobile } from "@/lib/form";
 import { csvCell, csvRow, parseCsv, readSheet } from "@/lib/sheet";
 import { createHmac } from "node:crypto";
@@ -115,4 +116,24 @@ describe("mobile numbers", () => {
     for (const x of ["9876543210", "+91 98765 43210", "0987-654-3210", "919876543210"]) expect(zMobile.parse(x)).toBe("9876543210");
     for (const x of ["", "12345", "1234567890", "98765432101", "me@example.com"]) expect(zMobile.safeParse(x).success).toBe(false);
   });
+});
+
+describe("search", () => {
+  const plans = [
+    { name: "SonyLIV", category: "Streaming", tagline: "Live sport, shows and films, added to your own mobile number." }, { name: "Amazon Prime", category: "Streaming", tagline: "One year of Prime on your own Amazon account: delivery, video, music and reading." },
+    { name: "FanCode", category: "Sports", tagline: "Live cricket, football and motorsport on your own mobile number." }, { name: "ChatGPT, 1 month", category: "AI and work", tagline: "A code for one month of a paid ChatGPT plan on your own account." },
+    { name: "ZEE5", category: "Streaming", tagline: "Films, series and TV shows in many Indian languages, on your own number." }, { name: "Google One 100 GB", category: "Cloud and VPN", tagline: "100 GB for Google Photos, Drive and Gmail, on your own Google account." },
+    { name: "hoichoi", category: "Streaming", tagline: "Bengali films and series on your own mobile number." }, { name: "Gaana Plus", category: "Music", tagline: "A year of music without ads, on your own mobile number." },
+    { name: "ShemarooMe", category: "Streaming", tagline: "Classic Hindi and Gujarati films and shows for a year, on your own number." }, { name: "Surfshark VPN", category: "Cloud and VPN", tagline: "A code for two months of private browsing in your own Surfshark app." },
+    { name: "Thyrocare Basic Package 2", category: "Health", tagline: "A coupon for a Thyrocare blood test package that you book yourself." }, { name: "LinkedIn Premium Career", category: "Learning", tagline: "Three months of LinkedIn Premium Career on your own profile." },
+  ];
+  const top = (q: string) => find(q, plans).hits[0]?.name, names = (q: string) => find(q, plans).hits.map((x) => x.name);
+  it.each([
+    ["sony liv", "SonyLIV"], ["Sony LIV premium 6 months", "SonyLIV"], ["sonylive", "SonyLIV"], ["soni liv", "SonyLIV"], ["zee 5", "ZEE5"], ["zee5 1 year", "ZEE5"], ["hoi choi", "hoichoi"], ["hoichoy", "hoichoi"], ["gana", "Gaana Plus"], ["shemaru", "ShemarooMe"], ["surf shark", "Surfshark VPN"], ["vpn", "Surfshark VPN"],
+    ["chat gpt", "ChatGPT, 1 month"], ["chatgtp", "ChatGPT, 1 month"], ["gpt", "ChatGPT, 1 month"], ["prime video", "Amazon Prime"], ["amazon", "Amazon Prime"], ["google drive", "Google One 100 GB"], ["100gb", "Google One 100 GB"], ["linkdin", "LinkedIn Premium Career"], ["premium", "LinkedIn Premium Career"], ["fan code", "FanCode"], ["blood test", "Thyrocare Basic Package 2"], ["songs", "Gaana Plus"], ["bangla movies", "hoichoi"], ["cricket", "FanCode"], ["buy sonyliv subscription online", "SonyLIV"],
+  ])("finds %s", (q, name) => expect(top(q)).toBe(name));
+  it("lists everything that fits an everyday word", () => expect(names("movies").sort()).toEqual(["SonyLIV", "ShemarooMe", "ZEE5", "hoichoi"].sort()));
+  it("finds nothing for what we do not sell", () => { for (const q of ["netflix", "netflix subscription", "youtube premium", "spotify", "canva pro", "", "   ", "?!", "नेटफ्लिक्स"]) expect(names(q), q).toEqual([]); });
+  it("says when a plan fits only part of the search", () => { expect(find("netflix and amazon prime", plans)).toMatchObject({ exact: false, hits: [{ name: "Amazon Prime" }] }); expect(find("amazon prime", plans).exact).toBe(true); });
+  it("stays quick with a long search and many plans", () => { const many = Array.from({ length: 500 }, (_, i) => ({ ...plans[i % plans.length]!, name: `${plans[i % plans.length]!.name} ${i}` })), t = performance.now(); find("a".repeat(5000) + " sony liv gaana hoichoi", many); find("shemaro prime cricket", many); expect(performance.now() - t).toBeLessThan(400); });
 });
